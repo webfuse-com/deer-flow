@@ -290,6 +290,7 @@ half is upstreamable, the Argus behavior lives in project config).
 | [#177](#patch-177) | Slack thread context names its people: an author reads `Name (<@U…>)` and a mention in a text gains its name, from the names the router sends with `conversations.replies` (`user_name`, `people`); a person still shown as a bare mention gets one line telling the model never to guess a name | argus-edit | this PR |
 | [#178](#patch-178) | Telegram approval cards for staged actions: a Telegram reply's metadata carries the ids of the actions its turn staged (a scheduled run's too), one card per action follows the final reply, and an Approve or Skip press is handed to the overlay, answered and shown on the card. What a card says, who may press and the calls to atlas-mcp live in the Argus overlay module `argus_telegram_actions`; without it Telegram behaves as before | argus-additive | this PR |
 | [#179](#patch-179) | A playbook fire may name the `event` run tier (`tier: event`, the only value): the tier rides `metadata['argus_tier']` (and a fresh web chat's run context), so #174's policy picks the agent and caps the run, and the response echoes the tier. Refused at the route: no valid `tiers.event` policy or a missing agent (409), no `topic_id` of its own or an existing web chat (422), since admission binds the tier to the thread. `event` joins `POLICY_TIERS`, ranked above `owner` and below `private` and `public`. The policy entry and the caller are acropolis's (RFD 1768, slice 9) | argus-edit | this PR |
+| [#180](#patch-180) | SQLite bootstrap is serialised across processes: an `flock` on `<db>.bootstrap.lock` beside the database is held for the whole reflect-and-act sequence (after the in-process lock, polled so the event loop stays free, kernel-released if the holder dies), so two uvicorn workers of one Gateway no longer race a migration. In-memory databases and platforms without `fcntl` keep the in-process lock alone. |
 
 Dropped / deferred / not-carried records are at the bottom, followed by the
 carry budget ledger.
@@ -3219,6 +3220,24 @@ carry budget ledger.
 - Roll-out: none by itself. The acropolis pin bump that carries this patch is slice 9's, with a fleet gateway rebuild.
 - Delete-when: bus-caused wakes stop going through the playbook fire route, or #174 is retired.
 - Upstream status: none sent (Argus-specific: the tier policy is the overlay's).
+
+## Patch #180
+
+**Patch #180 - SQLite bootstrap is serialised across processes** (2026-11-28)
+
+- Class: argus-edit (`_sqlite_lock` in `deerflow/persistence/bootstrap.py`; new `_sqlite_file_lock`, `_sqlite_file_lock_path`, `_SQLITE_FILE_LOCK_POLL_SECONDS`).
+- Intent: pythia and pyrrhus keep their app database in SQLite and run two uvicorn workers. At the 2026-11-28 promote both of pythia's workers read revision 0058 and upgraded to 0064 at once: one died on `table coord_task_grants already exists`, uvicorn respawned it and it found head. Upstream treats multi-process SQLite as best-effort (file lock, 30 s `busy_timeout`, idempotent revisions), which does not cover two `op.create_table` calls, so every migration that adds a table repeats the crash on those two stacks.
+- Behavior:
+  - After the per-engine `asyncio.Lock`, `_sqlite_lock` takes an exclusive `flock` on `<db>.bootstrap.lock` in the database's directory and holds it until the bootstrap body finishes, including the alembic worker thread (`await_drained`), so a second process reads the revision only after the first has written head.
+  - A separate lock file, not the database: alembic's own connections never wait on it, which is the deadlock that rules out `BEGIN IMMEDIATE` on the database.
+  - Acquisition polls `LOCK_NB` every 0.2 s with `asyncio.sleep` and waits as long as the holder takes, as the Postgres advisory lock does. A cancelled waiter closes its descriptor and holds nothing. The kernel releases the lock when its holder dies, so a crashed worker cannot leave it stuck.
+  - In-memory databases (`:memory:`, empty path), URI-form paths (`file:`) and platforms without `fcntl` keep the in-process lock alone, as before.
+- Why carry: upstream chose not to add an OS file lock for a deployment shape it discourages (`_sqlite_lock` docstring). Ours runs it on two stacks.
+- Files: `backend/packages/harness/deerflow/persistence/bootstrap.py`.
+- Tests: `backend/tests/test_persistence_bootstrap_sqlite_file_lock.py` (6 cases: the lock file sits beside a file database and is absent for in-memory ones; a bootstrap waits while another holder has the lock and finishes at head after release; a cancelled waiter leaves the lock free; two worker processes upgrading one file from `0001_baseline` both exit 0 at head. Without the lock that last case fails every run, one worker dying with alembic `CommandError` on `alembic_version`).
+- Roll-out: rides the next acropolis pin bump; matters at the next migration on pythia or pyrrhus.
+- Delete-when: pythia and pyrrhus move their app database to Postgres or run one worker, or upstream serialises SQLite bootstrap across processes.
+- Upstream status: none sent (upstream declined the file lock by design; offer it if they ask).
 
 ---
 
