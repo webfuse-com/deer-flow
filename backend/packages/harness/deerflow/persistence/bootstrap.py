@@ -70,6 +70,10 @@ best-effort; multi-instance deployments should use Postgres.
   pathological overlap a process can still see ``database is locked`` after
   30s. The fallback line of defence -- idempotent revisions -- guarantees
   correctness anyway.
+  [argus patch #180] On POSIX a file-backed database is also serialised across
+  processes: ``_sqlite_file_lock`` holds an ``flock`` on ``<db>.bootstrap.lock``
+  for the whole reflect-and-act sequence, so two Gateway workers sharing one
+  file no longer race a ``create_table``.
 
 * **Idempotent revisions -- retry fallback.** Column revisions use the helpers
   in ``migrations/_helpers.py`` so repeated post-baseline changes, manual
@@ -88,6 +92,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import weakref
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -102,6 +107,11 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from deerflow.utils.file_io import await_drained
+
+try:  # [argus patch #180] cross-process SQLite bootstrap lock (POSIX only)
+    import fcntl
+except ImportError:  # pragma: no cover - Windows: in-process lock only
+    fcntl = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
 
@@ -616,7 +626,62 @@ async def _sqlite_lock(engine: AsyncEngine):
     """
     async with _get_sqlite_local_lock(engine):
         logger.info("bootstrap: acquired sqlite in-process lock")
+        # [argus patch #180] Two uvicorn workers of one Gateway share the file:
+        # on 2026-11-28 both upgraded 0058 -> 0064 at once and one died on
+        # ``table coord_task_grants already exists``. Hold a cross-process lock
+        # too.
+        async with _sqlite_file_lock(engine):
+            yield
+
+
+# [argus patch #180] Delay between non-blocking ``flock`` attempts while another
+# process holds the SQLite bootstrap lock. Polling keeps the event loop free.
+_SQLITE_FILE_LOCK_POLL_SECONDS = 0.2
+
+
+def _sqlite_file_lock_path(engine: AsyncEngine) -> Path | None:
+    """Lock file beside a file-backed SQLite database, else ``None``."""
+    database = engine.url.database
+    if not database or database == ":memory:" or database.startswith("file:"):
+        return None
+    db_path = Path(database)
+    return db_path.with_name(db_path.name + ".bootstrap.lock")
+
+
+@asynccontextmanager
+async def _sqlite_file_lock(engine: AsyncEngine):
+    """[argus patch #180] Hold an exclusive ``flock`` on ``<db>.bootstrap.lock``.
+
+    A separate lock file, not the database, so alembic's own connections never
+    wait on it (the deadlock ``_sqlite_lock`` rules out for ``BEGIN
+    IMMEDIATE``). The kernel drops the lock when its holder dies, so a crashed
+    worker cannot leave it stuck. Waits as long as the holder takes, as the
+    Postgres advisory lock does. In-memory databases and platforms without
+    ``fcntl`` keep the in-process lock alone.
+    """
+    lock_path = _sqlite_file_lock_path(engine)
+    if lock_path is None or fcntl is None:
         yield
+        return
+    fd = await asyncio.to_thread(os.open, lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        waiting = False
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if not waiting:
+                    logger.info("bootstrap: sqlite file lock %s is held by another process; waiting", lock_path)
+                    waiting = True
+                await asyncio.sleep(_SQLITE_FILE_LOCK_POLL_SECONDS)
+        logger.info("bootstrap: acquired sqlite file lock %s", lock_path)
+        try:
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
 
 
 def _bootstrap_lock(engine: AsyncEngine, *, backend: str):
