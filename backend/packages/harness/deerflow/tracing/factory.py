@@ -11,6 +11,7 @@ from deerflow.config import (
     validate_enabled_tracing_providers,
 )
 from deerflow.tracing.monocle import is_monocle_setup_completed
+from deerflow.tracing.sanitization import make_sanitizing_callback_class
 
 logger = logging.getLogger(__name__)
 
@@ -18,7 +19,8 @@ logger = logging.getLogger(__name__)
 def _create_langsmith_tracer(config) -> Any:
     from langchain_core.tracers.langchain import LangChainTracer
 
-    return LangChainTracer(project_name=config.project)
+    sanitized_cls = make_sanitizing_callback_class(LangChainTracer)
+    return sanitized_cls(project_name=config.project)
 
 
 def _create_langfuse_handler(config) -> Any:
@@ -48,8 +50,10 @@ def _create_langfuse_handler(config) -> Any:
         flush_interval=2,
         environment=os.environ.get("LANGFUSE_TRACING_ENVIRONMENT") or "argus",
     )
-    # [argus patch #121] failed tools are marked ERROR (tracing/argus.py).
-    return argus.callback_handler(LangfuseCallbackHandler, public_key=config.public_key)
+    sanitized_cls = make_sanitizing_callback_class(LangfuseCallbackHandler)
+    # [argus patch #121] failed tools are marked ERROR (tracing/argus.py), on
+    # top of upstream's computer-observation sanitizing subclass.
+    return argus.callback_handler(sanitized_cls, public_key=config.public_key)
 
 
 def build_tracing_callbacks() -> list[Any]:

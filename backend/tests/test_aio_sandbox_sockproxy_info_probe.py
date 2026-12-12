@@ -110,3 +110,82 @@ def test_the_denial_does_not_excuse_a_partial_batch(monkeypatch):
     _engine(monkeypatch, stderr=APHIWE_STDERR, stdout=json.dumps([entry]))
     with pytest.raises(RuntimeError):
         _backend()._inspect_container_entries([present, NAME])
+
+
+# ── Podman's own 404 wording on type-scoped commands (sync 2026-12-12) ───────
+#
+# Upstream #8890 tears a Docker sandbox down by its immutable container ID with
+# ``docker container inspect <id>`` and ``docker rm <id>``. Type-scoped commands
+# print the daemon's 404 message, and rootless Podman's Docker-compatible API
+# words it itself. These are the exact lines CLI 29.10.1 printed through the
+# atlas socket proxy on 2026-12-12.
+CONTAINER_ID = "3f" * 32
+PODMAN_INSPECT_404 = f'Error response from daemon: no container with name or ID "{CONTAINER_ID}" found: no such container'
+PODMAN_RM_404 = f'Error response from daemon: no container with ID or name "{CONTAINER_ID}" found: no such container'
+PROXY_UNKNOWN_ID = f"Error response from daemon: sockproxy: containers.inspect: {CONTAINER_ID} is not one of this stack's sandboxes"
+
+
+@pytest.mark.parametrize("stderr", [PODMAN_INSPECT_404, PODMAN_RM_404, PODMAN_INSPECT_404.lower()])
+def test_podman_wording_proves_the_exact_container_absent(stderr):
+    from deerflow.community.aio_sandbox.local_backend import _is_no_such_container_error
+
+    assert _is_no_such_container_error(stderr, CONTAINER_ID) is True
+    # The target stays byte-exact: another or a prefixed reference never passes.
+    assert _is_no_such_container_error(stderr, CONTAINER_ID[:12]) is False
+    assert _is_no_such_container_error(stderr.replace(CONTAINER_ID, CONTAINER_ID.upper()), CONTAINER_ID) is False
+
+
+@pytest.mark.parametrize(
+    "stderr",
+    [
+        PROXY_UNKNOWN_ID,
+        f'Error response from daemon: no container with name or ID "{CONTAINER_ID}" found: no such container\nmore',
+        f'Error response from daemon: no container with name or ID "{CONTAINER_ID}" found',
+        "Error response from daemon: no such container",
+    ],
+)
+def test_other_wording_is_not_absence(stderr):
+    from deerflow.community.aio_sandbox.local_backend import _is_no_such_container_error
+
+    assert _is_no_such_container_error(stderr, CONTAINER_ID) is False
+
+
+def test_by_id_inspect_reads_podman_404_as_absent(monkeypatch):
+    calls = _engine(monkeypatch, stderr=PODMAN_INSPECT_404)
+    assert _backend()._inspect_container_entries([CONTAINER_ID], by_id=True) == {}
+    assert calls == [["docker", "container", "inspect", CONTAINER_ID]]
+
+
+def test_by_id_inspect_keeps_the_proxy_refusal_a_failure(monkeypatch):
+    # The proxy refuses an id it cannot resolve to one of the stack's names (an
+    # id the engine no longer knows, before the proxy cached it). That is not
+    # proof of absence here; the socket proxy has to answer it as a 404.
+    _engine(monkeypatch, stderr=PROXY_UNKNOWN_ID)
+    with pytest.raises(RuntimeError, match="Failed to inspect containers"):
+        _backend()._inspect_container_entries([CONTAINER_ID], by_id=True)
+
+
+def test_destroy_generation_completes_when_podman_removed_the_stopped_sandbox(monkeypatch):
+    from deerflow.community.aio_sandbox.quarantine import DockerTeardownTarget
+
+    entry = {"Id": CONTAINER_ID, "Name": f"/{NAME}", "Config": {"Labels": {}}, "NetworkSettings": {"Networks": {}}}
+    stopped = {"done": False}
+    calls: list[list[str]] = []
+
+    def run(cmd, **_kwargs):
+        calls.append(cmd)
+        if cmd[:2] == ["docker", "stop"]:
+            stopped["done"] = True
+            return SimpleNamespace(stdout=CONTAINER_ID, stderr="", returncode=0)
+        if cmd[:3] == ["docker", "container", "inspect"]:
+            if stopped["done"]:
+                return SimpleNamespace(stdout="[]", stderr=PODMAN_INSPECT_404, returncode=1)
+            return SimpleNamespace(stdout=json.dumps([entry]), stderr="", returncode=0)
+        raise AssertionError(f"unexpected engine call: {cmd}")
+
+    monkeypatch.setattr("subprocess.run", run)
+    backend = _backend()
+    target = DockerTeardownTarget(SANDBOX_ID, CONTAINER_ID, resources_captured=True)
+    backend.destroy_generation(target)
+    assert ["docker", "stop", CONTAINER_ID] in calls
+    assert not any(cmd[:2] == ["docker", "rm"] for cmd in calls)

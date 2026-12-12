@@ -31,7 +31,7 @@ def make_managed_subagent_store(config: AppConfig) -> ManagedSubagentStore:
     """Select the same persistence backend used by custom agent definitions."""
     # [argus patch #111] A deployment-supplied store wins over file/db.
     store_class = getattr(config.agent_storage, "subagent_store_class", None)
-    if store_class:
+    if isinstance(store_class, str) and store_class:
         store = _custom_stores.get(store_class)
         if store is None:
             from deerflow.reflection.resolvers import resolve_class

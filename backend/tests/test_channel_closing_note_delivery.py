@@ -19,6 +19,7 @@ import httpx
 import pytest
 from _router_auth_helpers import make_authed_test_app
 from langgraph_sdk.client import LangGraphClient
+from support.run_start import reporting_reuse
 
 from app.channels._final_reply import _recover_closing_note_content
 from app.channels.manager import ChannelManager
@@ -398,7 +399,7 @@ async def _stream(monkeypatch, tmp_path, *, messages: list[dict], unattended: bo
         await bridge.publish_end(record.run_id)
         return record
 
-    monkeypatch.setattr(thread_runs, "start_run", start_run)
+    monkeypatch.setattr(thread_runs, "start_run_reporting_reuse", reporting_reuse(start_run))
     app = make_authed_test_app()
     app.include_router(thread_runs.router)
     app.state.stream_bridge = bridge

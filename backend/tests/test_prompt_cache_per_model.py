@@ -8,6 +8,13 @@ reuse a prefix only where an earlier request ended: gpt-5.6-sol extends went
 layout is now chosen per model (``prompt_cache.volatile_tail_models``,
 default ``["local-qwen"]``), and the authority contract can be part of the
 system message from the first call instead of appearing mid-run.
+
+Sync 2026-12-12: upstream #7334 renders the durable block once as a frozen
+snapshot and appends later changes after the latest turn, so every request
+extends the previous one for every model; the durable-context tail layout is
+retired and the layout switch now places only the receipt ledger (#155).
+Upstream #9171 sends the contract whenever tools are bound; ``contract_always``
+keeps it on tool-free requests too.
 """
 
 from types import SimpleNamespace
@@ -33,8 +40,18 @@ def _app_config(**prompt_cache) -> AppConfig:
     )
 
 
-def _inject(middleware, messages, state):
-    return middleware._inject(SimpleNamespace(messages=messages, state=state, override=lambda **kwargs: SimpleNamespace(**kwargs))).messages
+def _request(messages, state, tools=()):
+    return SimpleNamespace(messages=messages, state=state, tools=list(tools), runtime=SimpleNamespace(context={}), override=lambda **kwargs: SimpleNamespace(**kwargs))
+
+
+def _prepare(middleware, messages, state, tools=()):
+    """The model-bound messages, the updates persisted after them, and the snapshot write."""
+    prepared, pending, anchor_write = middleware._prepare_request(_request(messages, state, tools))
+    return prepared.messages, pending, anchor_write
+
+
+def _inject(middleware, messages, state, tools=()):
+    return _prepare(middleware, messages, state, tools)[0]
 
 
 def _data(messages):
@@ -106,7 +123,11 @@ EMPTY = {"summary_text": None, "goal": None}
 ARTIFACT = {"tool_artifacts": [{"handle": "art_1", "display_name": "report.html", "artifact_type": "file", "status": "available"}]}
 
 
+BASH = SimpleNamespace(name="bash")
+
+
 def test_contract_is_in_the_head_before_any_data_exists():
+    """A tool-free request: upstream #9171 adds the contract only with bound tools, #147 always."""
     messages = _inject(DurableContextMiddleware(contract_always=True), [SystemMessage(content="sys"), HumanMessage(content="go")], EMPTY)
     assert [type(m) for m in messages] == [SystemMessage, SystemMessage, HumanMessage]
     assert messages[1].content.startswith("## Durable context authority contract")
@@ -114,8 +135,10 @@ def test_contract_is_in_the_head_before_any_data_exists():
 
 
 def test_without_contract_always_an_empty_state_is_left_alone():
-    request = SimpleNamespace(messages=[SystemMessage(content="sys"), HumanMessage(content="go")], state=EMPTY, override=lambda **kwargs: SimpleNamespace(**kwargs))
-    assert DurableContextMiddleware()._inject(request) is request
+    original = [SystemMessage(content="sys"), HumanMessage(content="go")]
+    messages, pending, _ = _prepare(DurableContextMiddleware(), original, EMPTY)
+    assert messages == original
+    assert pending == []
 
 
 def test_the_system_head_does_not_change_when_the_first_data_appears():
@@ -129,24 +152,26 @@ def test_the_system_head_does_not_change_when_the_first_data_appears():
 
 
 def test_cloud_model_head_layout_is_an_extension_while_data_is_unchanged():
-    """With the head layout, request N+1 starts with all of request N when the data block did not change."""
+    """With the head layout, request N+1 starts with all of request N when the data block did not change.
+
+    Since upstream #7334 it also does when the data changes: the change is
+    appended after the latest turn, which is what retired the tail layout.
+    """
     middleware = DurableContextMiddleware(volatile_at_tail=False, contract_always=True)
     step1 = [SystemMessage(content="sys"), HumanMessage(content="go"), AIMessage(content="", tool_calls=[{"name": "bash", "args": {}, "id": "c1", "type": "tool_call"}]), ToolMessage(content="ok", tool_call_id="c1")]
-    first = _inject(middleware, step1, {**EMPTY, **ARTIFACT})
+    first, pending, anchor_write = _prepare(middleware, step1, {**EMPTY, **ARTIFACT}, tools=[BASH])
+    assert pending == []
+    state = {**EMPTY, **ARTIFACT, "durable_context_snapshot": anchor_write}
+    # The model's turn persists, then the next tool batch comes back.
     step2 = [*step1, AIMessage(content="", tool_calls=[{"name": "bash", "args": {}, "id": "c2", "type": "tool_call"}]), ToolMessage(content="ok2", tool_call_id="c2")]
-    second = _inject(middleware, step2, {**EMPTY, **ARTIFACT})
+    second = _inject(middleware, step2, state, tools=[BASH])
     assert [m.content for m in second[: len(first)]] == [m.content for m in first]
 
-
-def test_tail_layout_is_never_an_extension_of_the_previous_request():
-    """Why the tail layout is local-only: the previous tail sits where the next request has new messages."""
-    middleware = DurableContextMiddleware(volatile_at_tail=True, contract_always=True)
-    step1 = [SystemMessage(content="sys"), HumanMessage(content="go"), AIMessage(content="", tool_calls=[{"name": "bash", "args": {}, "id": "c1", "type": "tool_call"}]), ToolMessage(content="ok", tool_call_id="c1")]
-    first = _inject(middleware, step1, {**EMPTY, **ARTIFACT})
-    step2 = [*step1, AIMessage(content="", tool_calls=[{"name": "bash", "args": {}, "id": "c2", "type": "tool_call"}]), ToolMessage(content="ok2", tool_call_id="c2")]
-    second = _inject(middleware, step2, {**EMPTY, **ARTIFACT})
-    assert [m.content for m in second[: len(first)]] != [m.content for m in first]
-    assert [m.content for m in second[: len(first) - 1]] == [m.content for m in first[:-1]]
+    more = {"tool_artifacts": [*ARTIFACT["tool_artifacts"], {"handle": "art_2", "display_name": "notes.md", "artifact_type": "file", "status": "available"}]}
+    third, pending, _ = _prepare(middleware, step2, {**state, **more}, tools=[BASH])
+    assert [m.content for m in third[: len(second)]] == [m.content for m in second]
+    assert len(pending) == 1 and third[-1] is pending[0]
+    assert third[-1].content.startswith("<durable_context_update>") and "notes.md" in third[-1].content
 
 
 # -- wiring -----------------------------------------------------------------

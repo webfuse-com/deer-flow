@@ -15,7 +15,7 @@ import time
 import uuid
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -35,7 +35,7 @@ from app.channels._delivery_outcome import delivery_error, mirror_outbounds
 from app.channels._delivery_report import report_delivery
 from app.channels._final_reply import TOOL_CALL_MARKUP_ERROR, recover_unattended_reply, reply_without_tool_call_markup
 from app.channels._telegram_actions import stamp_staged_actions
-from app.channels.capabilities import CHANNEL_CAPABILITIES
+from app.channels.catalog import get_channel_definition
 from app.channels.commands import FEISHU_TASK_START_SUBCOMMAND, KNOWN_CHANNEL_COMMANDS, is_feishu_task_command
 from app.channels.connection_identity import fallback_store_channel, lookup_thread_id
 from app.channels.dedupe_store import InboundDedupeStore, MemoryInboundDedupeStore
@@ -1852,6 +1852,23 @@ def _make_inbound_file_sandbox_readable(file_path: Path) -> None:
     apply_upload_sandbox_permits(file_path, stat.S_IRGRP | stat.S_IROTH)
 
 
+async def _open_inbound_http_client() -> httpx.AsyncClient:
+    """Load TLS trust off-loop and close any client built after cancellation."""
+    construction = asyncio.create_task(asyncio.to_thread(httpx.AsyncClient, timeout=httpx.Timeout(20.0)))
+    try:
+        return await asyncio.shield(construction)
+    except asyncio.CancelledError:
+
+        async def close_late_client() -> None:
+            client = await construction
+            await client.aclose()
+
+        # Preserve the original cancellation even if construction or close fails.
+        with suppress(Exception, asyncio.CancelledError):
+            await await_drained(close_late_client())
+        raise
+
+
 async def _ingest_inbound_files(thread_id: str, msg: InboundMessage, *, user_id: str | None = None) -> list[dict[str, Any]]:
     try:
         return await _ingest_inbound_files_impl(thread_id, msg, user_id=user_id)
@@ -1882,7 +1899,8 @@ async def _ingest_inbound_files_impl(thread_id: str, msg: InboundMessage, *, use
 
     created: list[dict[str, Any]] = []
     file_reader = INBOUND_FILE_READERS.get(msg.channel_name, _read_http_inbound_file)
-    async with httpx.AsyncClient(timeout=httpx.Timeout(20.0)) as client:
+    client: httpx.AsyncClient | None = None
+    try:
         for idx, f in enumerate(msg.files):
             if not isinstance(f, dict):
                 continue
@@ -1897,6 +1915,8 @@ async def _ingest_inbound_files_impl(thread_id: str, msg: InboundMessage, *, use
                 data = bytes(inline_content)
             else:
                 try:
+                    if client is None:
+                        client = await _open_inbound_http_client()
                     data = await file_reader(f, client)
                 except Exception as exc:
                     # Sanitized on purpose: the URL-bearing exception message
@@ -1963,6 +1983,9 @@ async def _ingest_inbound_files_impl(thread_id: str, msg: InboundMessage, *, use
                     "is_image": ftype == "image",
                 }
             )
+    finally:
+        if client is not None:
+            await await_drained(client.aclose())
 
     return created
 
@@ -2128,7 +2151,8 @@ class ChannelManager:
             channel = service.get_channel(channel_name)
             if channel is not None:
                 return channel.supports_streaming
-        return CHANNEL_CAPABILITIES.get(channel_name, {}).get("supports_streaming", False)
+        definition = get_channel_definition(channel_name)
+        return definition is not None and definition.supports_streaming
 
     def _resolve_session_layer(self, msg: InboundMessage) -> tuple[dict[str, Any], dict[str, Any]]:
         channel_layer = _as_dict(self._channel_sessions.get(msg.channel_name))
