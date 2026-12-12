@@ -175,7 +175,8 @@ async def test_signed_redelivery_on_a_peer_dispatches_each_agent_only_once(base_
         async with AsyncExitStack() as stack:
 
             async def replica(name):
-                service = ChannelService({"github": {"enabled": True}}, app_config=config, store=JsonChannelStore(base_dir / name / "threads.json"))
+                # [argus patch coalesce] coalesce_window=0: join_inbound() must mean handled, not debounced.
+                service = ChannelService({"github": {"enabled": True}, "coalesce_window": 0}, app_config=config, store=JsonChannelStore(base_dir / name / "threads.json"))
                 handled = AsyncMock()
                 monkeypatch.setattr(service.manager, "_handle_message", handled)
                 await service.start()
