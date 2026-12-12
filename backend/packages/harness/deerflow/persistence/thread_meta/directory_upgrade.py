@@ -28,7 +28,25 @@ def _directory(path: Path) -> bool:
     return path.is_dir()
 
 
-def _thread_directories(bucket: Path) -> Iterator[tuple[str, Path]]:
+def _in_volume_alias(path: Path, alias_root: Path | None) -> bool:
+    """[argus patch #181] A thread link that stays inside this data volume is an alias, not storage.
+
+    Argus's Telegram owner migration (2026-10-11) moved each stack's Telegram
+    threads into the owner's bucket and left a relative link at the old path,
+    so file links already sent keep opening. The files live in the bucket the
+    link points at, which this upgrade reaches on its own, and lowercase IDs
+    keep their directory name, so the link stays valid. A link that leaves the
+    volume, or a linked bucket, still raises as upstream intends.
+    """
+    if alias_root is None or not (path.is_symlink() or path.is_junction()):
+        return False
+    try:
+        return path.resolve(strict=False).is_relative_to(alias_root.resolve(strict=False))
+    except (OSError, RuntimeError):  # a link loop
+        return False
+
+
+def _thread_directories(bucket: Path, alias_root: Path | None = None) -> Iterator[tuple[str, Path]]:
     if not _directory(bucket):
         return
     for entry in sorted(bucket.iterdir()):
@@ -36,23 +54,36 @@ def _thread_directories(bucket: Path) -> Iterator[tuple[str, Path]]:
             thread_id = thread_id_from_directory(entry.name)
         except ValueError:
             continue
+        if _in_volume_alias(entry, alias_root):  # [argus patch #181]
+            continue
         if _directory(entry):
             yield thread_id, entry
 
 
-def classify_thread_directories(bucket: Path, thread_ids: Iterable[str], *, user_data_only: bool = False, allow_unrecorded: bool = False) -> Iterator[tuple[str, Path, bool]]:
-    """Compare the recorded IDs to a snapshot of the spellings actually present."""
+def classify_thread_directories(
+    bucket: Path,
+    thread_ids: Iterable[str],
+    *,
+    user_data_only: bool = False,
+    allow_unrecorded: bool = False,
+    alias_root: Path | None = None,  # [argus patch #181]
+) -> Iterator[tuple[str, Path, bool]]:
+    """Compare the recorded IDs to a snapshot of the spellings actually present.
+
+    With ``alias_root`` a thread link resolving inside that volume is neither
+    migrated nor counted as a spelling of the thread ([argus patch #181]).
+    """
     expected = defaultdict(set)
     for thread_id in thread_ids:
         expected[thread_id.lower()].add(thread_id)
 
     groups = defaultdict(list)
-    for thread_id, entry in _thread_directories(bucket):
+    for thread_id, entry in _thread_directories(bucket, alias_root):
         if not user_data_only or _directory(entry / "user-data"):
             groups[thread_id.lower()].append((thread_id, entry))
 
     # A retry must preserve the rest of a group already moved into recovery.
-    recovering = {tid.lower() for tid, _ in _thread_directories(bucket / _RECOVERY)}
+    recovering = {tid.lower() for tid, _ in _thread_directories(bucket / _RECOVERY, alias_root)}
     for key, entries in groups.items():
         observed = {tid for tid, _ in entries}
         variants = expected[key]
@@ -65,15 +96,16 @@ def classify_thread_directories(bucket: Path, thread_ids: Iterable[str], *, user
             legacy = bucket / missing
             if user_data_only:
                 legacy = legacy / "user-data"
-            if not os.path.lexists(legacy):
+            # [argus patch #181] an in-volume alias holds no data of its own.
+            if not os.path.lexists(legacy) or _in_volume_alias(bucket / missing, alias_root):
                 accounted.add(missing)
         ambiguous = key in recovering or variants != accounted or len(observed) != len(entries)
         for thread_id, source in entries:
             yield thread_id, source, ambiguous
 
 
-def _upgrade_thread_bucket(bucket: Path, thread_ids: Iterable[str], *, user_data_only: bool = False) -> None:
-    for thread_id, source, ambiguous in classify_thread_directories(bucket, thread_ids, user_data_only=user_data_only):
+def _upgrade_thread_bucket(bucket: Path, thread_ids: Iterable[str], *, user_data_only: bool = False, alias_root: Path | None = None) -> None:
+    for thread_id, source, ambiguous in classify_thread_directories(bucket, thread_ids, user_data_only=user_data_only, alias_root=alias_root):
         target = bucket / _RECOVERY / source.name if ambiguous else bucket / thread_directory_name(thread_id)
         if target == source:
             continue
@@ -130,7 +162,7 @@ def upgrade_user_thread_root(root: Path, rows: Iterable[tuple[str, str | None]])
                         candidate = users / spelling
                         if candidate.exists() and candidate.samefile(user):
                             ids.update(tids)
-                    _upgrade_thread_bucket(user / "threads", ids)
+                    _upgrade_thread_bucket(user / "threads", ids, alias_root=root)  # [argus patch #181]
         marker.touch()
 
 
