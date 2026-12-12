@@ -317,6 +317,7 @@ half is upstreamable, the Argus behavior lives in project config).
 | [#178](#patch-178) | Telegram approval cards for staged actions: a Telegram reply's metadata carries the ids of the actions its turn staged (a scheduled run's too), one card per action follows the final reply, and an Approve or Skip press is handed to the overlay, answered and shown on the card. What a card says, who may press and the calls to atlas-mcp live in the Argus overlay module `argus_telegram_actions`; without it Telegram behaves as before | argus-additive | this PR |
 | [#179](#patch-179) | A playbook fire may name the `event` run tier (`tier: event`, the only value): the tier rides `metadata['argus_tier']` (and a fresh web chat's run context), so #174's policy picks the agent and caps the run, and the response echoes the tier. Refused at the route: no valid `tiers.event` policy or a missing agent (409), no `topic_id` of its own or an existing web chat (422), since admission binds the tier to the thread. `event` joins `POLICY_TIERS`, ranked above `owner` and below `private` and `public`. The policy entry and the caller are acropolis's (RFD 1768, slice 9) | argus-edit | this PR |
 | [#180](#patch-180) | SQLite bootstrap is serialised across processes: an `flock` on `<db>.bootstrap.lock` beside the database is held for the whole reflect-and-act sequence (after the in-process lock, polled so the event loop stays free, kernel-released if the holder dies), so two uvicorn workers of one Gateway no longer race a migration. In-memory databases and platforms without `fcntl` keep the in-process lock alone. |
+| [#181](#patch-181) | The startup thread-directory upgrade (upstream #8829) skips a thread link that resolves inside the data volume: the relative links acropolis's Telegram owner migration left at each moved thread's old path stay in place, are not counted as a second spelling of the thread, and no longer stop the gateway from starting. A link out of the volume, a linked bucket and `scripts/migrate_user_isolation.py` still refuse as upstream wrote it. |
 
 Dropped / deferred / not-carried records are at the bottom, followed by the
 carry budget ledger.
@@ -3291,6 +3292,23 @@ carry budget ledger.
 - Roll-out: rides the next acropolis pin bump; matters at the next migration on pythia or pyrrhus.
 - Delete-when: pythia and pyrrhus move their app database to Postgres or run one worker, or upstream serialises SQLite bootstrap across processes.
 - Upstream status: none sent (upstream declined the file lock by design; offer it if they ask).
+
+## Patch #181
+
+**Patch #181 - The thread-directory upgrade leaves in-volume thread links in place** (2026-12-12)
+
+- Class: argus-edit (`deerflow/persistence/thread_meta/directory_upgrade.py`: new `_in_volume_alias`; an `alias_root` argument on `_thread_directories`, `classify_thread_directories` and `_upgrade_thread_bucket`, passed by `upgrade_user_thread_root`).
+- Intent: upstream #8829 (in the 2026-12-12 sync) runs a one-time upgrade of every `users/<id>/threads/` bucket at gateway startup and raises on any symlinked thread directory ("Cannot migrate linked thread storage"). Acropolis's `scripts/atlas-telegram-owner-migrate.py` (2026-10-11) moved each stack's Telegram threads into the owner's web bucket and left a relative link `users/<telegram id>/threads/<tid> -> ../../<owner>/threads/<tid>` at every old path, so `/f/` links already sent in Telegram (#102) keep opening. 19 of 22 stacks hold 3 to 13 such links, so on the 2026-12-12 canary the atlas-nicholas gateway exited at startup after moving 32 directories into `.attachment-recovery` (rolled back by hand).
+- Behavior:
+  - A thread entry that is a link (or junction) whose target resolves inside the data root, existing or not, is skipped: not migrated, not renamed, not quarantined, and not counted as a spelling of its thread, so a thread recorded under the link's bucket with no real directory there is accounted for instead of flagged ambiguous.
+  - The files live at the link's target, which the same upgrade reaches in that bucket. Lowercase thread IDs keep their directory name (`thread_directory_name`), so a link stays valid after the upgrade.
+  - Unchanged from upstream: a link leaving the volume raises; a linked `threads` bucket or user directory raises; directories with no thread row are still preserved under `.attachment-recovery` (0 to 2 per stack, 34 on atlas-nicholas, all deleted threads); `scripts/migrate_user_isolation.py` classifies without an `alias_root` and still refuses every link.
+- Why carry: the links are Argus data from an Argus migration; upstream has no reason to accept links it did not create.
+- Files: `backend/packages/harness/deerflow/persistence/thread_meta/directory_upgrade.py`.
+- Tests: `backend/tests/test_thread_directory_upgrade_links.py` (7 cases: a Telegram owner-migration link is left in place and still serves its file with no recovery folder; a link beside a thread its bucket owns quarantines nothing when the link's thread is also recorded there; a dangling in-volume link is skipped; an unrecorded directory is still preserved for recovery; a link out of the volume and a linked bucket still refuse and leave no marker; classification without an alias root still refuses. The first four fail without the patch). Also checked against a copy of the folder layout and thread rows of all 22 stacks: every upgrade completes and every link that resolved before still resolves.
+- Roll-out: rides the next acropolis pin bump. The upgrade runs once per data volume, at that stack's first start on the new image.
+- Delete-when: the Telegram compat links are removed from every stack (they only serve `/f/` links minted before 2026-10-11), or upstream's upgrade accepts in-volume links.
+- Upstream status: none sent (Argus data shape).
 
 ---
 
