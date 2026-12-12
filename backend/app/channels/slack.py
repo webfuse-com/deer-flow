@@ -9,6 +9,7 @@ import math
 import re
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
 import httpx
@@ -33,6 +34,7 @@ from deerflow.uploads.manager import is_upload_staging_file, normalize_filename
 
 logger = logging.getLogger(__name__)
 SLACK_STOP_TIMEOUT_SECONDS = 5.0
+SLACK_OUTBOUND_MAX_ATTEMPTS = 3
 # Outbound sends run inline on the shared inbound workers, so a long wait would
 # hold a worker that other providers also need. A 429 Retry-After up to this
 # budget is waited out; a longer one abandons the reply (logged) instead of
@@ -196,6 +198,14 @@ def _slack_name_mentions(text: str, people: dict[str, str]) -> str:
     if not people:
         return text
     return _SLACK_USER_MENTION_RE.sub(lambda m: f"{people[m.group(1)]} (<@{m.group(1)}>)" if m.group(1) in people else m.group(0), text)
+
+
+def _slack_rate_limit_response(exc: Exception) -> Any | None:
+    # The SDK uses urllib directly for the byte transfer between Web API calls.
+    if isinstance(exc, HTTPError):
+        return exc if exc.code == 429 else None
+    response = getattr(exc, "response", None)
+    return response if getattr(response, "status_code", None) == 429 else None
 
 
 def _escape_slack_text(text: str) -> str:
@@ -607,7 +617,7 @@ class SlackChannel(Channel):
         if self._socket_connect_future is connect_future:
             self._socket_connect_future = None
 
-    async def send(self, msg: OutboundMessage, *, _max_retries: int = 3) -> None:
+    async def send(self, msg: OutboundMessage, *, _max_retries: int = SLACK_OUTBOUND_MAX_ATTEMPTS) -> None:
         web_client = await self._get_web_client_for_message(msg)
         if not web_client:
             # [argus patch #172] Nothing was posted; the delivery report must say so.
@@ -712,13 +722,13 @@ class SlackChannel(Channel):
             logger.exception("[Slack] could not bind root message %s in %s to thread %s", root_ts, msg.chat_id, msg.thread_id)
 
     def _outbound_retry_delay(self, attempt: int, exc: Exception) -> float:
-        """Wait out a Slack HTTP 429 before the next ``chat.postMessage``.
+        """Wait out a Slack HTTP 429 before the next outbound attempt.
 
         ``WebClient`` keeps the SDK's default handlers, which retry connection
-        errors only, so a 429 reaches this shared loop. The header is seconds.
+        errors only, so the channel handles rate limits. The header is seconds.
         A missing or unusable hint keeps ``2**attempt``, and a shorter hint
         does not shrink it. A hint above ``SLACK_MAX_OUTBOUND_RETRY_DELAY_SECONDS``
-        re-raises the 429 so the shared loop stops retrying: sleeping that long
+        re-raises the 429 to stop retries: sleeping that long
         would occupy a shared inbound worker, and retrying sooner would be
         rejected again.
         """
@@ -737,9 +747,7 @@ class SlackChannel(Channel):
 
     @staticmethod
     def _slack_retry_after_seconds(exc: Exception) -> float | None:
-        response = getattr(exc, "response", None)
-        if getattr(response, "status_code", None) != 429:
-            return None
+        response = _slack_rate_limit_response(exc)
         headers = getattr(response, "headers", None)
         items = getattr(headers, "items", None)
         if not callable(items):
@@ -769,7 +777,8 @@ class SlackChannel(Channel):
         try:
             kwargs: dict[str, Any] = {
                 "channel": msg.chat_id,
-                "file": str(attachment.actual_path),
+                # Reuse these bytes if the sandbox replaces the file during backoff.
+                "file": await asyncio.to_thread(attachment.actual_path.read_bytes),
                 "filename": attachment.filename,
                 "title": attachment.filename,
             }
@@ -778,7 +787,18 @@ class SlackChannel(Channel):
 
             # [argus patch #175] A tainted turn's files are flagged like its answer.
             upload_client = self._turn_private_client(msg) or web_client
-            await asyncio.to_thread(upload_client.files_upload_v2, **kwargs)
+            for attempt in range(SLACK_OUTBOUND_MAX_ATTEMPTS):
+                try:
+                    await asyncio.to_thread(upload_client.files_upload_v2, **kwargs)
+                    break
+                except Exception as exc:
+                    # A lost response from completeUploadExternal can follow a
+                    # successful share. Only replay a confirmed rate-limit rejection.
+                    if attempt + 1 == SLACK_OUTBOUND_MAX_ATTEMPTS or _slack_rate_limit_response(exc) is None:
+                        raise
+                    delay = self._outbound_retry_delay(attempt, exc)
+                    logger.warning("[Slack] File upload rate limited, retrying in %ss", delay)
+                    await asyncio.sleep(delay)
             logger.info("[Slack] file uploaded: %s to channel=%s", attachment.filename, msg.chat_id)
             return True
         except Exception:
@@ -1017,7 +1037,7 @@ class SlackChannel(Channel):
                 scheduled = self._submit_threadsafe_coroutine(
                     self._bind_connection_from_connect_code(
                         event=event,
-                        team_id=str(team_id or ""),
+                        team_id=team_id,
                         code=connect_code,
                     ),
                     self._loop,
@@ -1358,34 +1378,34 @@ class SlackChannel(Channel):
             workspace_id=workspace_id,
         )
 
-    async def _bind_connection_from_connect_code(self, *, event: dict, team_id: str, code: str) -> bool:
+    async def _bind_connection_from_connect_code(self, *, event: dict, team_id: str | None, code: str) -> bool:
         if self._connection_repo is None or not code:
             return False
 
-        channel_id = str(event.get("channel") or "")
-        thread_ts = str(event.get("thread_ts") or event.get("ts") or "")
-        state = await self._connection_repo.consume_oauth_state(provider="slack", state=code)
-        if state is None:
-            await self._post_connection_reply(channel_id, await self._connect_reply_text("invalid_code"), thread_ts)
+        channel_id = event.get("channel")
+        if not isinstance(channel_id, str) or not channel_id:
+            return True
+        user_id = event.get("user")
+        message_ts = event.get("ts")
+        thread_ts = str(event.get("thread_ts") or message_ts or "")
+        if not isinstance(user_id, str) or not user_id or not isinstance(team_id, str) or not team_id:
+            await self._post_connection_reply(channel_id, await self._connect_reply_text("incomplete"), thread_ts)
             return True
 
-        user_id = str(event.get("user") or "")
-        if not user_id or not team_id:
-            await self._post_connection_reply(channel_id, await self._connect_reply_text("incomplete", owner_user_id=state["owner_user_id"]), thread_ts)
-            return True
-
-        await self._connection_repo.upsert_connection(
-            owner_user_id=state["owner_user_id"],
+        # Slack message timestamps are unique within their channel.
+        confirmation = await self._connection_repo.confirm_binding(
+            state=code,
             provider="slack",
             external_account_id=user_id,
             workspace_id=team_id,
-            metadata={
-                "team_id": team_id,
-                "channel_id": channel_id,
-            },
-            status="connected",
+            platform_event_id=f"{channel_id}:{message_ts}" if isinstance(message_ts, str) and message_ts else None,
+            metadata={"team_id": team_id, "channel_id": channel_id},
         )
-        await self._post_connection_reply(channel_id, await self._connect_reply_text("connected", owner_user_id=state["owner_user_id"]), thread_ts)
+        if confirmation is None:
+            text = await self._connect_reply_text("invalid_code")
+        else:
+            text = await self._connect_reply_text("already_processed" if confirmation.replayed else "connected", owner_user_id=confirmation.owner_user_id)
+        await self._post_connection_reply(channel_id, text, thread_ts)
         return True
 
     async def _post_connection_reply(self, channel_id: str, text: str, thread_ts: str | None = None) -> None:

@@ -29,6 +29,10 @@ make test-blocking-io
   allowlist of natural-language confirmations.
 - **Subagent, bootstrap and embedded assembly get a narrower list.** Check which
   assembly a new tool belongs to before you add it to all of them.
+- **`setup_agent` without an agent name writes deployment-wide state.** It
+  replaces the `SOUL.md` that every user's default agent reads, so the Gateway
+  admits that bootstrap run only for an admin. The Gateway checks the run
+  context because the tool reads the name there; read it from the same place.
 - **A scheduled background run has no clarification tool.** It runs under the
   non-interactive policy, and only an internally authenticated caller can set
   that context.
@@ -104,12 +108,9 @@ pending. Keep the snapshot free of message and todo text.
 leaves the request unchanged. The DDGS engine set that honors a time limit is
 tied to the pinned DDGS version; check it again when you upgrade DDGS.
 
-## Operation receipts
+## Operation receipts (fork #93)
 
-- **`operation_result.py` implements opt-in `operation/1`.** Bind interpretation to
-  the tool's declared metadata, never its name or arbitrary JSON content. Keep
-  execution state distinct from transport success, preserve structured MCP
-  `isError` payloads before either adapter converts them, and normalize before
-  ToolProgress/receipt middleware. A valid operation error does not mean the tool
-  is broken; retain availability for other arguments and status queries. The
-  bounded invalid-call gate must never retry a write automatically.
+- `operation_result.py` (opt-in `operation/1`): interpret by declared metadata,
+  never name or JSON content; keep execution state apart from transport
+  success; keep MCP `isError` payloads; an operation error does not mark the
+  tool broken; never retry a write automatically.

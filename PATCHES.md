@@ -15,9 +15,10 @@ a #7/#8 collision between the prompt blocks and the todo middleware). This
 file is now canonical; where older documents disagree, the section notes the
 alias. Baseline facts:
 
-- Upstream base: `579b12bbe` (`bytedance/main`, 2026-11-28), reached by the
-  merge-based sync of 2026-11-28 (acropolis `docs/DEERFLOW-SYNC.md`; previous
-  base `1c286b933` of 2026-11-21, 153 upstream commits behind; before that
+- Upstream base: `04f741060` (`bytedance/main`, 2026-12-12), reached by the
+  merge-based sync of 2026-12-12 (acropolis `docs/DEERFLOW-SYNC.md`; previous
+  base `579b12bbe` of 2026-11-28, 203 upstream commits behind; before that
+  `1c286b933` of 2026-11-21; before that
   `66f00e7b8` of 2026-10-25; before that
   `65a18618` of 2026-10-10,
   `fc26204d` of 2026-09-23, `3f0b6ecc` of 2026-09-11 and `3a967d4f` of
@@ -124,6 +125,31 @@ alias. Baseline facts:
   MCP and sandbox `AGENTS.md` shrink to one-line pointers (6 KiB budget); four
   fork tests follow upstream's new `skill_storage` and `imported_history`
   arguments.
+- Sync 2026-12-12 in one line: the durable-context half of #125 retires on
+  upstream #7334 (a frozen snapshot plus appended `<durable_context_update>`
+  messages, so every request extends the previous one), and #147 keeps only
+  `contract_always` for tool-free requests (upstream #9171 adds the contract
+  from the first call whenever tools are bound); #89's header-room part
+  retires onto upstream #8793. Fixed on the way: upstream #8890 tears AIO
+  sandboxes down by container id and reads only Docker's "No such container"
+  as gone, which never matches Podman's wording, so every teardown would have
+  stayed pending (#154 now reads Podman's 404 too); #156 used a constant
+  upstream #8850 deleted (NameError on every marked read); every #72 batch
+  edit hit upstream's new top-level `new_str` guard (AttributeError); #73's
+  inspect and patch hashed and wrote back a failed AIO read (the bug upstream
+  #9074 fixed in `str_replace`). `browser_get_logs` (#163) joins upstream
+  #9169's remote-content set. Re-expressed: #1/#104 onto upstream's
+  `_submit_command`, #101 inside upstream's lease scope, #171 onto the channel
+  catalog (#9043), #175 inside the Slack rate-limit retry (#8854), #121 on the
+  sanitizing Langfuse class (#8886), #66's `time_capped` beside
+  `model_stream_interrupted` (#8934), #120's update clearing behind #8870's
+  guard. Upstream's Telegram changes were binding and `/start` only, so
+  nothing was ported into #40's sender. Two upstream migrations (0065, 0066)
+  arrive, both additive; `config_version` follows upstream to 69 (#8886
+  computer use). Upstream tests that assume fork-off defaults follow #104's
+  wrapper and #162's suggestions default. Upstream's sandbox `AGENTS.md` now
+  sits 5 bytes under the 6 KiB guidance budget, so the #72/#166 pointer
+  leaves it (this ledger carries both) and #93's tools note shrinks.
 
 To see the live carry-list:
 
@@ -374,6 +400,7 @@ carry budget ledger.
   constants), or upstream does so.
 - Upstream status: none (it works around our pinned image's tmux pane).
 - Sync 2026-11-21: the owned shell path of upstream #7772 (`_exec_owned_shell`) now receives the wrapped command (`sent`), as the plain path does; the merge had handed it the raw command, so a `!` would have hit history expansion again.
+- Sync 2026-12-12: `_noninteractive` (with #104) wraps the command upstream #8890's `_submit_command` sends, on the plain and the owned-shell path alike. Three upstream tests in `test_aio_sandbox.py` and `test_aio_sandbox_recovery_errors.py` expect the wrapped command, and `test_lazy_aio_skill_projection.py`'s fake backends read it through `_pane_command`.
 
 ## Patch #2
 
@@ -509,6 +536,7 @@ carry budget ledger.
 - See also: patch #40 (send-path extraction).
 - Sync 2026-09-23: upstream #5581 moved inbound downloads onto a dedicated loop-bound `_get_download_bot()`, which returned None without a Telegram loop. Webhook mode (every Atlas stack) runs PTB on the gateway loop and has none, so every inbound photo, document and voice note would have been "download unavailable". Fixed: with no Telegram loop the Application's own Bot is used (already bound to the gateway loop). Pinned by `test_receive_file_downloads_on_gateway_loop_when_webhook_has_no_tg_loop`. Upstream #5470's plain-vs-rich tests target `_upstream_send_superseded`/`_upstream_send_running_reply_superseded` (#40 fence). Found while there, NOT fixed: the live `_telegram_sender` HTML renderer turns spaced asterisks (`2 * 3 * 4`) into italics.
 - Sync 2026-10-25: `stop()` is upstream's bounded cleanup-future version (#6810/#6772). Webhook mode has no Telegram loop, so `stop()` runs upstream's own `_shutdown_telegram_resources()` on the gateway loop (its owner loop in webhook mode) within the same `TELEGRAM_SHUTDOWN_TIMEOUT_SECONDS` deadline; that replaces our bare `application.stop()/shutdown()` and also shuts the application's bot down. Our `_send_running_reply`/`_send_running_reply_safe` shims sit next to upstream's `_bootstrap_telegram`. The Telegram streaming branch records upstream #7104's `gap` event (a reused run whose replay is gone); without it a Telegram redelivery answered "(No response from agent)" instead of the admitted turn. `channels/AGENTS.md` takes upstream's rewritten bullets plus our voice (#62/#157), webhook and #40 fence clauses; upstream's sentence about the edit-in-place "Working on it..." target was dropped because it describes the fenced path. Tests: `test_webhook_start_does_not_spawn_polling_thread` (the fake application models PTB's `running`, `updater.running` and `bot.shutdown`, and asserts the bot is shut down); `test_reused_stream_with_a_replay_gap_replies_from_thread_state` parametrized over feishu and telegram.
+- Sync 2026-12-12 (#17 welcome): `/start` answers through upstream #9039's `update.effective_message`, so an edited `/start` gets the Atlas welcome too.
 
 ## Patch #10
 
@@ -880,6 +908,7 @@ carry budget ledger.
 - Sync 2026-09-11: the timeout salvage is re-expressed into upstream's rewritten `execute_async` (`asyncio.wait_for` + `except TimeoutError` on the persistent isolated loop; upstream still stamps a bare `TIMED_OUT` there and salvages only on the GraphRecursionError path). Both outcomes now carry upstream's `tool_receipts=result.snapshot_tool_receipts()`. `time_capped` in `status_contract.py`, `run_deadline_middleware.py`, `run_limits_config.py`, `delegation_ledger.py` auto-merged intact. The sync `execute()`/`_execute_in_isolated_loop` timeout path is unchanged (ours never touched it).
 - Sync 2026-10-25: salvage re-expressed into upstream #7053's `asyncio.wait` timeout branch (no `TimeoutError` any more): in `run_with_timeout` the salvage runs when `execution_task not in done`, before upstream's `execution_task.cancel()` and `_supervise_background_execution`; COMPLETED + `time_capped` with partial text, else upstream's TIMED_OUT. `time_capped` is unioned with upstream #7355's `model_length_capped` (`subagents/status_contract.py`, `contracts/subagent_status_contract.json` stays v3 with five values, frontend `core/tasks/subtask-result.ts` and `types.ts` in the same order). `time_capped` joins `_GOAL_RUN_HARD_STOP_REASONS` (`runtime/runs/worker.py`): RunDeadline's start survives goal continuations, so a continuation after a wall-clock stop would hit the expired deadline at once (fleet: `run_limits.enabled: true`, 1200 s). That needs the value in `contracts/thread_goal_contract.json`, `contracts/scheduled_goal_notes_contract.json`, `app/scheduler/notification_text.py` (en-US, zh-CN), frontend `core/scheduled-tasks/goal-outcome.ts`, `components/workspace/goal-status-helpers.ts`, `goal-status.tsx`, `core/i18n/locales/{types,en-US,zh-CN}.ts` (`timeCapped`) and `tests/e2e/utils/raw-identifiers.ts`. Tests: `test_subagent_executor.py::TestCooperativeCancellation::test_timeout_salvage_runs_on_the_hard_timeout_branch` (no stream mocks; mutation-checked), `test_goal_worker.py::test_goal_worker_stands_down_after_run_hard_stop[time_capped]`.
 - Sync 2026-11-21: the timeout salvage moved into upstream #8356's `_await_admitted_execution`, guarded to the async path (`timeout.status is TIMED_OUT`); the sync path keeps upstream's FAILED. `try_set_terminal` leaves a `completed` + `time_capped` result alone; upstream's new past-the-deadline check would have turned the salvage back into a timeout. `test_timeout_salvage_runs_on_the_hard_timeout_branch` patches `_aexecute_admitted`, because the clock now starts at admission, and upstream's admission-gap test streams no text. `time_capped` is added to `GOAL_RUN_HARD_STOP_REASONS` in `runtime/runs/schemas.py`, where upstream moved the set, so a deadline stop also stops queued input delivery and owned sandbox commands, as the other hard stops do. Both contracts, `notification_text.py` and the frontend keep `time_capped` next to upstream's `recursion_capped`. `todo_middleware` lists `time_capped` and `model_calls_capped` as run stops, and `run_deadline_middleware` writes each as a literal for upstream's stop-reason inventory test.
+- Sync 2026-12-12: `time_capped` sits beside upstream #8934's `model_stream_interrupted` in `SubagentStopReasonValue`, the labels and `contracts/subagent_status_contract.json` (still version 3); the frontend's `SUBAGENT_STOP_REASON_VALUES` lists both in the contract's order.
 
 ## Patch #71
 
@@ -930,6 +959,7 @@ carry budget ledger.
   of the dynamic agent_type_description pattern the system prompt already
   uses).
 - Sync 2026-09-11: kept; upstream's `bind_task_tool` copies only the coroutine and `SUBAGENT_TOOLS` still holds the `task_tool` singleton, so the `is task_tool` swap still matches; now combined with upstream's batch tools (`batch_task`/`batch_status`/`cancel_batch`). The stale "Patch #65" header comment in `task_tool.py` was renamed to #71.
+- Sync 2026-12-12: the dynamic description block follows upstream #9020's new `finally` body (view-pin heartbeat stopped, shared skill view released).
 
 ## Patch #64
 
@@ -1304,6 +1334,7 @@ carry budget ledger.
   a host port), or upstream's sandbox backend abstraction gains one.
 - Upstream status: none (PR candidate: "open mode: reach sandboxes by
   container DNS when a network is given, publish no port").
+- Sync 2026-12-12: the DNS-mode create branch stays first and returns early, ahead of upstream #8924's uncertain-start reconcile (keyed on host ports, which DNS mode never allocates); `discover`'s non-DNS branch reads upstream's Apple snapshot in place of the deleted `_get_container_port`.
 
 ## Patch #34
 
@@ -1504,6 +1535,7 @@ carry budget ledger.
 - Sync 2026-10-10: `chunk_html` measures chunks in UTF-16 code units (Telegram's unit): a chunk wider than the limit is split again at a proportionally smaller character limit. Upstream's `test_send_splits_an_emoji_heavy_final_reply_into_sendable_chunks` covers it.
 - Sync 2026-10-25: upstream #6791 (deleted reply targets in private chats) landed only in upstream's fenced send code, so it is ported by hand into `_telegram_sender.send_one`: `allow_sending_without_reply=True` for private chats (`chat_id > 0`) when replying to the bot's previous message; groups stay strict. The running reply needs no port: the stage emoji is sent without a reply target (its docstring says so; the reaction fallback has no such flag). The fence is untouched. `test_telegram_deleted_reply.py` (new upstream file): the three preview tests target the fenced copies (`_upstream_send_superseded`, `_upstream_send_running_reply_superseded`), plus four live-path tests (a private reply survives a deleted target, a group stays strict, the stage emoji is independent of the inbound message in both chat types); the live private test fails without the port. `channels/AGENTS.md` now warns that upstream's edit-in-place and Rich helpers in `telegram.py` are unreachable, so upstream send fixes must be ported into the sender. Sync checklist: diff upstream's `telegram.py` send paths against `_telegram_sender.py` every sync.
 - Sync 2026-11-21: two upstream send fixes landed only in the fenced code and are ported into `_telegram_sender.py`: #7654 (`send_one` returns the message id and `send` calls `channel._remember_reply_thread`, so a reply to the bot in a group stays on its thread; a no-op in private chats) and #7990 (`channel._outbound_retry_delay` in place of `2**attempt`, so a flood wait is honoured up to the channel's cap). #8056 (photo as document) and #7591 are live already. `channels/AGENTS.md` is upstream's rewrite plus two fork bullets. Upstream's new `test_telegram_reply_threads.py` and `test_telegram_send_retry_after.py` exercise the fenced copy where they assume edit-in-place.
+- Sync 2026-12-12: upstream changed `telegram.py` only in the binding handlers and `/start` (#9039 atomic confirmation, #8942 `binding_attempt_id`), which are live code; no send path changed, so nothing was ported into `_telegram_sender.py`.
 
 ## Patch #43
 
@@ -1881,6 +1913,7 @@ carry budget ledger.
 - Sync 2026-09-11: `str_replace` re-expressed on upstream's signature (`path, old_str=None, new_str=None, description="", replace_all=False, replacements=None`; the async wrapper forwards all six). `backend/tests/test_tool_args_schema_no_pydantic_warning.py` (new upstream file) has two `str_replace` rows updated, marked `[argus patch #72]`. The four-line `CHANGELOG.md` entry this patch added is dropped: that file is upstream's release log.
 - Sync 2026-09-11, guidance budget: `backend/packages/harness/deerflow/sandbox/AGENTS.md` is 40,908 bytes upstream against a 40,960 soft budget enforced by `test_agent_guidance_check.py`, so this patch's paragraph there is now one clause, and the #81/#82 command-classification paragraph moved to `agents/middlewares/AGENTS.md`, which has room. Same cause in `backend/AGENTS.md` (#73's section condensed to one line) and `backend/app/gateway/AGENTS.md` (the #67 backend-half paragraph deleted with the patch half it described). Any fork sentence added to a near-budget upstream guidance file fails that gate.
 - Sync 2026-11-28: the batch loop calls upstream #8662's `_replace_keeping_line_endings` per entry; the `_match_line_endings` helper it used is gone upstream (left as merged, every batch edit raised NameError). A CRLF file keeps its endings; not-found and the batch error texts are unchanged. Return type follows upstream to `str | ToolMessage` (#8608 capacity results).
+- Sync 2026-12-12: batch mode skips upstream #8834's top-level `new_str` placeholder guard (`new_str` is None in a batch, so every batch edit raised AttributeError as merged) and runs it per entry instead; upstream's read-only roots (#8589) and refusal to write back a failed read (#9074) apply before the batch. Tests in `test_str_replace_batch.py`.
 
 ## Patch #73
 
@@ -1908,6 +1941,7 @@ carry budget ledger.
 - Sync 2026-10-25: `workspace_inspect_tool`/`workspace_patch_tool` keep their names and module path (`deerflow.sandbox.tools`), placed before upstream #7374's `_reject_elision_placeholder_content`; `workspace_patch` only does `old_str`/`new_str` replacements (like `str_replace`, which upstream did not guard), so it needs no elision guard. Upstream's `test_gateway_sandbox_shutdown.py` is adapted because this patch's post-write mark reads a newly written file a second time. The adaptive-reasoning part (off on every stack since 2026-09-09) is left in place for the decision d5 follow-up.
 - Follow-up 2026-10-25 (decision d5): adaptive reasoning DROPPED. Removed `adaptive_reasoning_middleware.py`, `config/adaptive_reasoning_config.py` and `test_adaptive_reasoning_middleware.py`; `build_middlewares(adaptive_reasoning_model=)`, the routine-model build in `_assemble_lead_agent`, and in `client.py` the cache-key entry and the hoisted `lead_model`/`routine_model` (the embedded client's model line is upstream's again; `test_client.py` key tuple restored); the `AppConfig.adaptive_reasoning` field, the `config.example.yaml` block and the README clause. A stack config's top-level `adaptive_reasoning:` block still loads (AppConfig allows extra keys) and is ignored: Atlas stacks set `enabled: false`; pyrrhus and `projects/_template` set `enabled: true`, so pyrrhus loses its no-thinking follow-ups. Pinned by `test_retired_patch_config_keys.py`. The `exit_code` meta key this patch added went with #143 (decision d6).
 - Sync 2026-11-28: `workspace_patch` matches through `_replace_keeping_line_endings` like `str_replace`. AIO reads now return CRLF intact (upstream #8662), so the literal `old in updated` check would have answered not-found on a CRLF file where it used to match and silently rewrite the file as LF.
+- Sync 2026-12-12: `workspace_inspect` and `workspace_patch` refuse a failed AIO read (as merged they hashed the error text and patched it into the file, the bug upstream #9074 fixed in `str_replace`); `workspace_patch` refuses read-only roots (#8589) and placeholder text as new content (#8834), like the other write tools. Tests in `test_workspace_batch_tools.py`.
 
 ## Patch #74
 
@@ -1932,6 +1966,7 @@ carry budget ledger.
 - Sync 2026-09-11: kept; the ledger prompt now names the `<active_user_request>` block introduced by #75's re-expression.
 - Sync 2026-10-25: re-expressed onto upstream #6918 (246456694), chunked full-coverage compaction (`_next_summary_step`, `_asummarize_prompt`, up to 64 chunks, `_bound_summary_carry` at half the step budget, PII redaction of the source before splitting). `_EXECUTION_LEDGER_SUMMARY_PROMPT` stays the default through `kwargs.setdefault("summary_prompt", ...)` (an operator `summary_prompt` still overrides) and now applies once per chunk. The MERGE RULES are reworded for the fold: history folds oldest to newest and the existing summary may be the previous step's ledger; a slice can start or end inside a message; a carry cut by `_bound_summary_carry` is marked `[summary shortened]`, and sections or items missing at the marker were dropped for space, never evidence of pending, failed or repeated work; a heading lost in the cut is rebuilt from new evidence or written "Not retained", never "None"; decisive facts go first in each section because an oversized ledger loses its middle. On the fleet `trim_tokens_to_summarize: null` means one unbounded step, so the carry is never shortened there. Files: `summarization_middleware.py`, `summarization_config.py` (`summary_prompt` description), `backend/docs/summarization.md` (default prompt behaviour now describes the ledger), `config.example.yaml` (`summary_prompt` comment). Tests: `test_summarization_summary_text.py::test_default_prompt_requires_recursive_execution_ledger` (updated; pins the exact `_SHORTENED_SUMMARY_MARKER` text), `::test_custom_summary_prompt_remains_an_operator_override`. Delete-when unchanged in substance: upstream's default summary is a recursive execution ledger whose merge contract survives carry shortening.
 - Sync 2026-11-21: the default summary prompt stays the execution ledger, with upstream #8114's ACTIVE USER REQUIREMENTS section added; `from_config` and the default both use it, so upstream's built-in prompt does not replace it.
+- Sync 2026-12-12: the three handoff lines follow upstream #7334's two supersession lines in `_AUTHORITY_CONTRACT`.
 
 ## Patch #75
 
@@ -2039,6 +2074,7 @@ carry budget ledger.
 - Sync 2026-09-11: kept and merged with upstream #4864: both `FileResponse` branches now carry the SHA-256 ETag; inline active content keeps the CSP sandbox headers. Upstream's `test_get_artifact_large_active_content_skips_etag` adapted (attachment -> inline plus CSP, still no ETag); our inline test also asserts the ETag.
 - Sync 2026-09-23: upstream now forces every active type to an attachment and widened the classifier (`deerflow.utils.text_detection._is_active_content_mime_type`: any `+xml`, `text/xml`, `application/xml`, `text/xsl`, Windows `image/svg`). We adopt the classifier and keep the sandboxed-inline rendering; `text/xml` left `INLINE_TEXT_MIME_TYPES`. This closes a gap: before, `.xml` was served inline WITHOUT the CSP sandbox. Upstream's XML attachment tests assert the sandbox instead.
 - Sync 2026-10-25: THINNED. Every `data-testid="brand-mark"` is dropped (the star mark itself was reverted earlier, so only test ids were left): `components/workspace/workspace-header.tsx` is upstream's again (zero diff, with #7198's `isMobile`) and `tests/unit/components/workspace/workspace-header.dom.test.tsx` is deleted. Kept: the Agora link, artifact header room, share glyphs and the sandboxed inline route.
+- Sync 2026-12-12: part (3), header room, RETIRED onto upstream #8793 (container-query grid, wrap and truncate in `artifact-file-detail.tsx`); the Agora link, share glyphs and the sandboxed inline route stay.
 
 ## Patch #81
 
@@ -2263,6 +2299,7 @@ carry budget ledger.
   supports a producer-declared operation-result contract with a bounded
   identical-invalid-call stop.
 - Sync 2026-10-25: split by decision d3 (adopt upstream's per-server MCP discovery: 3343522fa #6734 `get_mcp_tools_by_server`/`ServerDiscoveryResult`, eadc1e230 #6795 per-server `_server_tool_cache` with selective eviction and atomic publication, 44a896cc1 #6900 active calls survive session eviction). Catalog half DROPPED: `ToolCatalog(list)` and `failed_servers` (`tools.py`), the whole-cache swap `_refresh_catalog`, `_schedule_catalog_refresh_locked`, `_catalog_refresh_after`, `_catalog_refreshing`, the TTL hook in `get_cached_mcp_tools` and its stamp in `initialize_mcp_tools` (`cache.py`, now byte-identical to upstream), and the tests `test_catalog_refresh_replaces_schemas_and_preserves_failed_servers`, `test_catalog_refresh_discards_result_after_reset`, `test_catalog_refresh_exception_keeps_last_good_snapshot`, `test_catalog_ttl_coalesces_discovery_and_keeps_live_sessions`. No config key to keep (the intervals were hardcoded). Receipt half re-expressed per server (about 12 lines in `tools.py`): `_prepare_server_client` builds a per-server `operation_declarations` set and prepends `preserve_operation_errors(operation_declarations)` to THAT server's interceptor chain (outermost, so configured `mcpInterceptors` still see the raw `CallToolResult`); the set rides `_PreparedServerClient` and `_RawServerDiscovery.operation_declarations` (both default to an empty set, so upstream's direct constructors keep working), and `_wrap_discovered_server_tools` records each name-valid tool whose metadata declares `operation/1`. A reused `ServerDiscoveryResult` keeps its own interceptor and set, so cache reuse cannot separate a tool from its declarations; upstream's interceptor-chain fence compares config paths only. Our old discovery logging (`f"...{e}"`, `exc_info=True`, which could print a resolved-credential URL) is gone; upstream's type-name-only logging stands. Tests: `test_operation_result_contract.py::test_per_server_discovery_binds_declared_tools_to_that_servers_interceptor` (new, mutation-checked); `test_mcp_custom_interceptors.py` keeps `_get_interceptors` (strips our index 0) and adapts upstream's `test_custom_interceptor_builder_runs_once_per_enabled_server`. `mcp/AGENTS.md`'s "Catalog refresh" paragraph became a three-line "Operation errors" pointer; `backend/README.md` says catalogs follow upstream's discovery cache. Behaviour change (fleet MCP servers are all HTTP: kb-api, codesearch, atlas-mcp): a server that is down when discovery runs (gateway start, MCP config edit, `POST /api/mcp/cache/reset`, a shared reset marker) has its tools missing from the bound tools and the deferred catalog in every run on that gateway process until the next re-initialization (config change, admin reset, restart); before, the background refresh brought them back within about 5 minutes. A server that goes down after its tools were published keeps them listed and calls fail at call time until it is back. Remote schema changes without a config change need a reset, restart or config change (upstream's documented contract). Zero-carry mitigation, Argus side: call the stack's `POST /api/mcp/cache/reset` after kb-api, codesearch or atlas-mcp restarts.
+- Sync 2026-12-12: `preserve_operation_errors` stays outermost, outside upstream #8928's `_structured_only_text_interceptor`; the two act on disjoint results (`isError` versus not). The operation-receipts note in `tools/AGENTS.md` shrinks to five lines (6 KiB guidance budget).
 
 ## Patch #94
 
@@ -2410,6 +2447,7 @@ carry budget ledger.
 
 ---
 - Sync 2026-11-21: THINNED: `thinking_enabled` on a managed definition is upstream's (#7668). The store class, `source_info` and `stored_in` stay.
+- Sync 2026-12-12: `subagent_store_class` resolves only when it is a non-empty string, so a MagicMock app config (upstream #8760's lead-agent test) no longer reaches `resolve_class`.
 
 ## Patch #112
 
@@ -2525,6 +2563,7 @@ carry budget ledger.
 - Sync 2026-11-28: `launch_scheduled_thread_run` takes upstream #8598's `subagent_enabled` beside our `context`; the run context is built as `run_context` (upstream's local named `context` shadowed the parameter), launcher context first and the server-owned `non_interactive`, `user_id` and `subagent_enabled` after it.
 
 ---
+- Sync 2026-12-12: on update, clearing `thread_id` for fresh-chat and `channel:` modes follows upstream #8870's guard (only when `context_mode` or `thread_id` is in the edit); create and every mode change still clear it, so a channel task still stores no thread id.
 
 ## Patch #121
 
@@ -2541,6 +2580,7 @@ carry budget ledger.
 - Upstream status: the fail-open part is generic-upstreamable.
 - Sync 2026-10-25: langfuse 4.15.6 sets the `httpx` logger to WARNING when `langfuse.logger` is imported, so upstream's WeCom URL-redaction tests (`test_channel_file_attachments.py::TestWecomMediaUrlGate`) failed whenever a tracing test ran earlier in the same shard; they now pin `httpx` to INFO themselves. In a gateway the same import keeps httpx request lines at WARNING, which is what #44's dropped pin did.
 - Sync 2026-11-21: upstream #8433 deleted `test_tracing_metadata.py`; the deletion is accepted, `test_argus_ariadne_tracing.py` covers the patch.
+- Sync 2026-12-12: the Ariadne handler subclasses upstream #8886's sanitizing Langfuse class (`make_sanitizing_callback_class`); the sanitizer overrides `on_chat_model_start`, ours `on_tool_end`. The spool icon moves to `ARGUS_EXTENSION_ICONS` in `registry.ts` (upstream #8759 exports `EXTENSION_ICONS`, which a test holds equal to the backend list).
 
 ## Patch #122
 
@@ -2586,6 +2626,7 @@ carry budget ledger.
 - Tests: `backend/tests/test_durable_context_volatile_tail.py` (default unchanged, head/tail split, user request stays last, the prefix before the newest messages is identical across steps, no tail message when nothing changes).
 - Delete-when: upstream keeps run-volatile context out of the prompt prefix.
 - Upstream status: generic-upstreamable (upstream's prompt caching targets provider breakpoints; a self-hosted radix cache needs a stable prefix).
+- Sync 2026-12-12: durable-context half RETIRED (its Delete-when met): upstream #7334 renders the head once into `durable_context_snapshot` and appends later changes as persisted `<durable_context_update>` messages after the latest turn, so every request extends the previous one for every model. `durable_context_volatile_at_tail` is still read but moves nothing in this middleware; it still places #155's receipt ledger. `test_durable_context_volatile_tail.py` is deleted, `_data_message` and `_insert_at_tail` with it.
 
 ## Patch #126
 
@@ -2621,6 +2662,7 @@ carry budget ledger.
 - Upstream status: generic-upstreamable for the error-frame half; the notice is argus (playbook fires).
 - Sync 2026-10-25: re-expressed onto upstream #7104 (085924a3d, run admission and inbound idempotency): `RunErrorFrame` subclasses upstream's `_RunFailedFrame`, so admission treats an error frame as terminal (the dedupe key is released) and our name and message survive for the notice and the Chronos report. New, following upstream #6876 (`on_disconnect: continue` for IM runs): a request that broke after the Gateway admitted the run is not reported as failed. Streaming path: `keep_dedupe_key = _keep_dedupe_key_after(...)` is decided once; `run_continues` (key kept, not an "already admitted" 409) replaces the generic error and `_unattended_failure_text` with `_run_continues_text` (`RUN_CONTINUES_MESSAGE` when interactive, a schedule-named line when unattended), appended to any partial text, and sends no Chronos report (Chronos's timeout fallback records the fire as unreported). `runs.wait` path: a `ReadTimeout`, `ReadError` or `RemoteProtocolError` gets the same notice and keeps the key instead of "An internal error occurred". Upstream's `ALREADY_ADMITTED_MESSAGE` is reworded to "This message is already being processed. Its answer will appear in this conversation." (one carried line in an upstream constant; product-neutral, so it can go upstream with coalesce, #149 and #150). Tests: `test_channels.py::TestChannelManager::test_broken_stream_reports_failed_only_before_admission` (new); `test_unattended_stream_reports_outcome_once` now fails through an error frame (a transport break after the first frame is a continuing run).
 - Sync 2026-11-21: failure paths use upstream #8383's `_send_error_then_release_dedupe` (reply, then release the key) and report the outcome after; the new step-limit branch (#7588) reports a scheduled fire as failed and keeps the schedule-naming text.
+- Sync 2026-12-12: the channel run tests patch `thread_runs.start_run_reporting_reuse` (upstream #8843 routes `stream_run` and `wait_run` through it), with upstream's `support.run_start.reporting_reuse` helper.
 
 ## Patch #129
 
@@ -2735,6 +2777,7 @@ carry budget ledger.
 - Tests: `backend/tests/test_prompt_cache_per_model.py` (defaults unchanged, only matched models on the tail, name or model id match, `*` and `[]`, no model keeps #125, contract follows the switch, old booleans parse, layout from the app config, stub config is upstream, contract present before any data, empty state untouched without it, system head unchanged when the first data appears, head layout extends the previous request, tail layout cannot, subagent and lead chains use their own model, default config upstream). `test_durable_context_volatile_tail.py` unchanged and green.
 - Delete-when: as #125, or upstream offers per-provider cache layouts.
 - Upstream status: generic-upstreamable together with #125.
+- Sync 2026-12-12: layout half RETIRED with #125's durable-context half (upstream #7334). Kept: `contract_always`, now one more condition on the contract, so a tool-free request carries it from call 1 (upstream #9171 adds it whenever tools are bound). `test_prompt_cache_per_model.py` tests the request through `_prepare_request`; the tail-layout test is deleted.
 
 ## Patch #148
 
@@ -2823,6 +2866,7 @@ carry budget ledger.
 - Tests: `backend/tests/test_aio_sandbox_sockproxy_info_probe.py` (the exact atlas-aphiwe stderr makes `is_absent` true, `inspect_runtime` None, `_is_container_running` false, discovery silent and strict `_batch_inspect` empty; one denial per missing name in a batch; the denial alone, another missing name, other proxy refusals, a non-proxy /info refusal, an extra unrecognized line and a daemon connection error all still raise; a partial batch with a present container still raises). `test_aio_sandbox_local_backend.py` (including the strict near-miss table) and `test_aio_sandbox_provider.py` unchanged and green.
 - Delete-when: the socket proxy answers `GET /info` (or the backend passes `--type container`), so the CLI never prints the denial next to a missing object.
 - Upstream status: argus-specific (the socket proxy is Argus's).
+- Sync 2026-12-12: upstream #8890 tears sandboxes down by id (`docker container inspect <id>`, `docker rm <id>`) and reads only Docker's `No such container: <x>` as gone. Through the socket proxy the CLI prints Podman's `no container with name or ID "<x>" found: no such container` (`rm`: "ID or name"), so every teardown stayed pending; `_is_no_such_container_error` now accepts that wording for the exact quoted target. Tests in `test_aio_sandbox_sockproxy_info_probe.py`. Delete-when also: upstream reads Podman's 404 wording. The proxy side (an engine 404 for an uncached id answered as 404, not 403) is acropolis's.
 
 
 ## Patch #155
@@ -2851,6 +2895,7 @@ carry budget ledger.
 - Delete-when: upstream's gate accepts shell reads, or agents stop inspecting with shell commands before editing.
 - Upstream status: generic-upstreamable (any agent that inspects with the shell hits the block).
 - Sync 2026-10-25: code unchanged and its tests pass; this patch's sentence left `agents/middlewares/AGENTS.md` (upstream's text plus one pointer line, for the chain byte budget) and moved into the Guidance line above.
+- Sync 2026-12-12: the bash read marks use upstream #8850's `read_result_reports_failure`; the `_UNINSPECTABLE_CONTENT_PREFIX` they checked is gone upstream (NameError on every marked pure-read call as merged).
 
 ## Patch #157
 
@@ -2922,6 +2967,7 @@ carry budget ledger.
 - Upstream status: none sent (generic-upstreamable UI feature).
 - Sync 2026-10-25: re-applied on upstream #7249's chat page and agent chat page, unchanged in behaviour. A dequeued message is sent with `sendMessage` directly, so it skips upstream's new model-choice resolution ("use X for this turn") as well as the knowledge-scope snapshot and the project pre-create (#122), as it skipped the latter two before. The welcome-layout effect this commit had dropped from the agent page is back (see #122).
 - Sync 2026-11-21: queue half RETIRED: upstream #7729 Queue and Steer replaces the client-side queue (`queued-messages.tsx`, `use-thread-queue.ts` and the queue code in the two chat pages are deleted; `input-box.tsx` is upstream's). Kept: the running marker in the tab title and suggestions off by default.
+- Sync 2026-12-12: upstream #9016's two new suggestions tests build an `AppConfig` and set `suggestions=SuggestionsConfig(enabled=True)`, since suggestions stay off by default here.
 
 ## Patch #163
 
@@ -2935,6 +2981,7 @@ carry budget ledger.
 - Upstream status: none sent (generic-upstreamable; upstream has neither).
 - Sync 2026-10-25: kept beside upstream #6913/#6731's atomic no-overwrite screenshot publish (`_publish_screenshot_no_overwrite`).
 - Sync 2026-11-21: `_resolve_cdp_url` stays next to upstream #7580's `_launch_config` and `_resolve_session(runtime, cfg)`; `browser_get_logs` passes the launch config.
+- Sync 2026-12-12: `browser_get_logs` joins upstream #9169's `_REMOTE_CONTENT_TOOL_NAMES` in `tool_result_sanitization_middleware.py`: console messages and page errors are text the page writes. Upstream's test that every browser tool is listed or exempted covers it.
 
 ## Patch #164
 
@@ -2974,6 +3021,7 @@ carry budget ledger.
 
 ---
 - Sync 2026-11-21: a failed read of a saved tool result returns through upstream's `_read_file_failure`, so it is stamped an error like any other failed read.
+- Sync 2026-12-12: the saved-tool-result fast path passes upstream #9168's `start_column` through both calls.
 
 ## Patch #167
 
@@ -2989,6 +3037,7 @@ carry budget ledger.
 
 ---
 - Sync 2026-11-21: the palette is upstream's conversation search dialog with the apps, projects and tools of this patch on top; both sidebar rows open it.
+- Sync 2026-12-12: the app-window and briefcase icons move to `ARGUS_EXTENSION_ICONS`, which `extensionIcon()` falls back to (upstream #8759 exports `EXTENSION_ICONS`).
 
 ## Patch #168
 
@@ -3031,6 +3080,7 @@ carry budget ledger.
 - Upstream status: generic-upstreamable together with #142.
 
 ---
+- Sync 2026-12-12: upstream's `test_aio_sandbox_spawn_ports.py` stubs this patch's sidecar listing.
 
 ## Patch #171
 
@@ -3048,6 +3098,7 @@ carry budget ledger.
 - Upstream status: none sent; the `base_url` plumbing and the bot label are generic, the relay route and tiers are Argus-specific.
 
 ---
+- Sync 2026-12-12: upstream #9043 replaces the channel registries with `catalog.CHANNEL_DEFINITIONS`; the relay credential keys now sit in front of the catalog's credential fields in `_channel_has_credentials`.
 
 ## Patch #172
 
@@ -3136,6 +3187,7 @@ carry budget ledger.
 - Upstream status: none sent (Argus-specific).
 
 ---
+- Sync 2026-12-12: the tainted-turn `upload_client` runs inside upstream #8854's rate-limited upload retry loop.
 
 ## Patch #176
 
@@ -3453,6 +3505,7 @@ design or move it behind an extension point).
 | 2026-09-23 | bytedance/main fc26204d (2026-09-23) -> sync/upstream-20260923 | 143 + merge | 299 | +24503 / -1821 | app-code excl. tests/docs: **7,242** (880 in `app/channels/`); tests: 4,516. Up 268 from 6,974 although #3, #78 and #67's rejoin retired: the 09-11..09-23 carry (#93 operation receipts, the extension api bump) landed in between, and re-expressing onto upstream's larger designs (interaction policy, artifact classifier, gate lock) costs lines. The base is 0 days old. Still 2.9x the 2,500 alarm; the levers are unchanged (upstream #84, #68/#69, #66, #67's fallback, prompt.py) |
 | 2026-10-10 | bytedance/main 65a18618 (2026-10-10) -> sync/upstream-20261010 | 209 + merge | 329 | +26435 / -1884 | app-code excl. tests/docs: **7,515** (905 in `app/channels/`); tests: 5,276. Down 29 from the pin's 7,544 although #105 was added: #96, #87 and #86's MCP half retired, while re-expressing #20/#97, #49 and #93 onto upstream's larger designs costs lines back. 537 upstream commits in 17 days (about 32 a day); still 3.0x the 2,500 alarm. Levers unchanged (upstream #84, #68/#69, #66, #67's fallback, prompt.py) |
 | 2026-10-25 | bytedance/main 66f00e7b8 (2026-10-25) -> sync/upstream-20261025 (206defc45) | 230 + merges | 457 | +40549 / -2513 | app-code excl. tests/docs: **10,961** (1,518 in `app/channels/`); tests: 7,342. Down 969 from the pin's 11,930 (29daaca04 on base 65a18618) although the merge added #160-#165 (mostly ledgering carry that already existed): retired #58, #124, #132, #47, #93's catalog half, #91, #35; thinned #37, #57, #61, #65's UI half, #89, #97, #153; dropped #143-#146 (d6) and #4, #54, #7/#18, #41, #73's adaptive reasoning (d5). Most of the d5/d6 code lived in fork-only files, which this column does not count. `app/channels/` grew 137 lines: #150, #128, #45 and the coalescer re-expressed onto upstream #7104's admission and idempotency, and #6791 ported into `_telegram_sender.py`. Tests fell from 49,841 because `backend/.test_durations` is upstream's again. 472 upstream commits in 15 days; still 4.4x the 2,500 alarm |
+| 2026-12-12 | bytedance/main 04f741060 (2026-12-12) -> sync/upstream-20261212 | 405 incl. merges | 496 | +49207 / -2420 | app-code excl. tests/docs: **11,801** (2,093 in `app/channels/`); tests: 7,283. Down 19 from the pre-sync pin's 11,820 (586ef150c on base 579b12bbe): #125's durable-context half, #147's layout half and #89's header room retire, while the re-expressions and the four fixes to auto-merged code (#72, #73, #154, #156) add most of it back. 14 days since the last sync against a weekly cadence: 203 commits, 32 conflicted files. The 2026-11-21 and 2026-11-28 rows are in acropolis docs/DEERFLOW-SYNC.md |
 
 Methodology note (2026-07-02): the last column is now measured against the
 `v2.0.0` tag over files that exist at v2.0.0 (insertions+deletions), split
@@ -3533,6 +3586,7 @@ pre-#40 tip was 2246 app-code (1099 in `app/channels/`). Reproduce with:
 - Delete-when: upstream stops using `Overwrite` for tool-call sandbox writes, or LangGraph accepts identical `Overwrite` values in one super-step.
 - Upstream status: candidate for an upstream PR (the bug is upstream's; the fix is self-contained).
 - Sync 2026-10-25: unchanged; with #97's reducer edit and #124/#132 gone, this patch is the only fork carry left in `thread_state.py` (`merge_sandbox`/`replaces`) and in `sandbox/middleware.py` (`replaces` in `_attach_sandbox_update`).
+- Sync 2026-12-12: `replaces=prev_sandbox_id` is re-applied inside upstream #8931/#8890's lease-scope wrapper in place of upstream's `overwrite=`. The Delete-when is unmet: upstream still wraps tool-call sandbox writes in `Overwrite`.
 
 ## Patch #102
 

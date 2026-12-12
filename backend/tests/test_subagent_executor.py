@@ -176,6 +176,10 @@ def _setup_executor_classes():
     for module_name in (
         "deerflow.agents.middlewares.tool_call_args",
         "deerflow.agents.middlewares.tool_error_handling_middleware",
+        # Summarization's _prepare_compaction imports it lazily (upstream #8612).
+        "deerflow.agents.middlewares.skill_activation_middleware",
+        # _create_agent imports the HITL insertion from it lazily.
+        "deerflow.agents.lead_agent.agent",
         "deerflow.sandbox.tools",
         "deerflow.sandbox.local.local_sandbox",
     ):

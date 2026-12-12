@@ -1,14 +1,31 @@
 import {
+  ActivityIcon,
   AppWindowIcon,
   BellIcon,
   BookmarkIcon,
+  BookOpenIcon,
   BriefcaseIcon,
+  Code2Icon,
+  DatabaseIcon,
   DownloadIcon,
   FileJsonIcon,
+  FileSearchIcon,
   FileTextIcon,
+  FileUpIcon,
+  FlaskConicalIcon,
+  FolderTreeIcon,
+  GitBranchIcon,
+  PenLineIcon,
   PuzzleIcon,
+  ScissorsIcon,
+  SearchIcon,
+  ShieldAlertIcon,
+  SparklesIcon,
   SpoolIcon,
+  TagsIcon,
   UsersIcon,
+  WaypointsIcon,
+  WrenchIcon,
   type LucideIcon,
 } from "lucide-react";
 
@@ -18,19 +35,48 @@ import { getBackendBaseURL } from "@/core/config";
 import { importAssetModule } from "./asset-module";
 import type { FrontendContribution, FrontendExtension } from "./contracts";
 
+export const EXTENSION_ICONS: Record<string, LucideIcon> = {
+  activity: ActivityIcon,
+  bell: BellIcon,
+  "book-open": BookOpenIcon,
+  bookmark: BookmarkIcon,
+  "code-2": Code2Icon,
+  database: DatabaseIcon,
+  download: DownloadIcon,
+  "file-json": FileJsonIcon,
+  "file-search": FileSearchIcon,
+  "file-text": FileTextIcon,
+  "file-up": FileUpIcon,
+  "flask-conical": FlaskConicalIcon,
+  "folder-tree": FolderTreeIcon,
+  "git-branch": GitBranchIcon,
+  "pen-line": PenLineIcon,
+  puzzle: PuzzleIcon,
+  scissors: ScissorsIcon,
+  search: SearchIcon,
+  "shield-alert": ShieldAlertIcon,
+  sparkles: SparklesIcon,
+  tags: TagsIcon,
+  users: UsersIcon,
+  waypoints: WaypointsIcon,
+  wrench: WrenchIcon,
+};
+
+// [argus patch #121/#167] Icons only Argus surfaces name. Kept out of
+// EXTENSION_ICONS, which mirrors the backend documentation contract's ICONS.
+const ARGUS_EXTENSION_ICONS: Record<string, LucideIcon> = {
+  "app-window": AppWindowIcon, // [argus patch #167] palette groups
+  briefcase: BriefcaseIcon, // [argus patch #167]
+  spool: SpoolIcon, // [argus patch #121] Ariadne's chat menu
+};
+
 export function extensionIcon(name?: string): LucideIcon {
-  const icons: Record<string, LucideIcon> = {
-    "app-window": AppWindowIcon, // [argus patch #167] palette groups
-    bell: BellIcon,
-    users: UsersIcon,
-    bookmark: BookmarkIcon,
-    briefcase: BriefcaseIcon, // [argus patch #167]
-    download: DownloadIcon,
-    "file-json": FileJsonIcon,
-    "file-text": FileTextIcon,
-    spool: SpoolIcon, // [argus patch #121] Ariadne's chat menu
-  };
-  return name && Object.hasOwn(icons, name) ? icons[name]! : PuzzleIcon;
+  if (name && Object.hasOwn(EXTENSION_ICONS, name)) {
+    return EXTENSION_ICONS[name]!;
+  }
+  return name && Object.hasOwn(ARGUS_EXTENSION_ICONS, name)
+    ? ARGUS_EXTENSION_ICONS[name]!
+    : PuzzleIcon;
 }
 export type LoadedContribution = FrontendContribution & {
   extension?: FrontendExtension;
