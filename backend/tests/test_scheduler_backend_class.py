@@ -40,7 +40,9 @@ class FakeTaskRepo:
     def __init__(self) -> None:
         self.tasks = {TASK["id"]: dict(TASK)}
 
-    async def list_by_user(self, user_id):
+    async def list_by_user(self, user_id, *, include_latest_occurrence=False):
+        # Upstream #9063 asks for the sidebar's latest occurrence; an external
+        # backend may carry none (ChronosTaskRepo accepts and ignores it).
         return [dict(t) for t in self.tasks.values() if t["user_id"] == user_id]
 
     async def get(self, task_id, *, user_id=None):
@@ -108,6 +110,7 @@ def _config(**scheduler):
         subagent_runtime=SimpleNamespace(max_running=3),
         knowledge_base=SimpleNamespace(enabled=False, scope_selection_enabled=False),
         capability_center=SimpleNamespace(enabled=True),
+        sidebar_run_status=False,
         get_tool_config=lambda name: None,
     )
 

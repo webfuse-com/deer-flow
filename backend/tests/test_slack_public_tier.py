@@ -712,7 +712,7 @@ def _assemble(monkeypatch, context, tools, *, agent=CITIZEN_AGENT, middlewares=N
     mock_app_config = MagicMock()
     mock_app_config.database.checkpoint_channel_mode = "full"
     mock_app_config.database.checkpoint_delta.snapshot_frequency = 10
-    mock_app_config.get_model_config.return_value = SimpleNamespace(supports_thinking=False, supports_vision=False)
+    mock_app_config.get_model_config.return_value = SimpleNamespace(supports_thinking=False, supports_vision=False, fallbacks=())
     mock_app_config.tool_search.enabled = True
     mock_app_config.tool_search.auto_promote_top_k = 3
     mock_app_config.skills.container_path = "/mnt/skills"

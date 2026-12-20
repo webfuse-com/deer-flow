@@ -310,6 +310,68 @@ def test_external_postgres_url_ignores_bundled_password() -> None:
     assert secret["stringData"] == {"database-url": dsn}
 
 
+def test_gateway_rolls_when_chart_managed_external_postgres_url_changes(helm_claim_api) -> None:
+    objects, connection = helm_claim_api
+    key = "deerflow.tech/postgres-revision"
+    dsn = "postgresql://user:example@db-a:5432/app"
+
+    def render(url: str, *settings: str) -> tuple[dict, dict, str]:
+        docs = _render_chart("postgresql.enabled=false", f"postgresql.external.databaseUrl={url}", *settings, helm_args=(*connection, "--is-upgrade"))
+        secret = _by_kind(docs, "Secret", "-postgres")
+        template = _gateway_deployment(docs)["spec"]["template"]
+        ref = _secret_ref(_gateway(docs), "DATABASE_URL")
+        assert ref["name"] == secret["metadata"]["name"]
+        assert not ref.get("optional", False)
+        assert secret["stringData"]["database-url"] == url
+        assert secret["metadata"]["annotations"][key] == template["metadata"]["annotations"][key]
+        # The API stores stringData as base64-encoded entries in data.
+        data = secret.setdefault("data", {})
+        for name, value in secret.pop("stringData").items():
+            data[name] = base64.b64encode(value.encode()).decode()
+        assert base64.b64decode(data[ref["key"]]).decode() == url
+        return secret, template, ref["key"]
+
+    # helm template simulates release revision 1. Seed a distinct installed revision.
+    old_secret, old_template, _ = render(dsn, "postgresql.external.rolloutRevision=previous")
+    meta = old_secret["metadata"]
+    path = f"/api/v1/namespaces/{meta['namespace']}/secrets/{meta['name']}"
+    objects[path] = old_secret
+    _, unchanged, _ = render(dsn)
+    assert unchanged == old_template
+
+    replacements = []
+    for url in (dsn.replace("db-a", "db-b"), dsn.replace("example", "rotated")):
+        objects[path] = old_secret
+        secret, template, required_key = render(url)
+        assert required_key not in old_secret["data"], "a stale cached Secret must not satisfy a replacement Pod"
+        assert template["metadata"]["annotations"][key] == "helm-1"
+        assert "checksum/postgres-url" not in template["metadata"]["annotations"]
+        replacements.append(template)
+
+        objects[path] = secret
+        _, unchanged, _ = render(url)
+        assert unchanged == template
+
+    # Neither the host nor the password influences the public Pod template.
+    assert replacements[0] == replacements[1]
+
+
+def test_offline_external_postgres_rollout_revision() -> None:
+    def template(host: str, revision: str) -> dict:
+        docs = _render_chart("postgresql.enabled=false", f"postgresql.external.databaseUrl=postgresql://{host}/app", f"postgresql.external.rolloutRevision={revision}")
+        return _gateway_deployment(docs)["spec"]["template"]
+
+    assert template("db-a", "first") == template("db-b", "first")
+    assert template("db-b", "first") != template("db-b", "second")
+
+
+@pytest.mark.parametrize("setting", ["postgresql.external.existingSecret", "postgresql.existingSecret"])
+def test_gateway_ignores_external_postgres_url_with_user_secret(setting: str) -> None:
+    documents = _render_chart("postgresql.enabled=false", "postgresql.external.databaseUrl=postgresql://unused/app", f"{setting}=custom-pg")
+    annotations = _gateway_deployment(documents)["spec"]["template"]["metadata"]["annotations"]
+    assert "deerflow.tech/postgres-revision" not in annotations
+
+
 @pytest.mark.parametrize(
     ("settings", "expected"),
     [
@@ -1078,6 +1140,107 @@ def test_rendered_notes_use_the_configured_nginx_port(tmp_path: Path, port: int)
     assert "DeerFlow has been deployed.\n\n  namespace: deer-flow\n" in notes, "the deployment banner and namespace must stay on separate lines"
     if port != 2026:
         assert "2026:2026" not in notes
+
+
+# --- test_helm_computer_desktop ---
+# The rendered objects are compared with docker/provisioner/desktop.py in
+# test_provisioner_desktop.py; these cases cover the chart's own gates.
+
+DESKTOP_ON = ("computerUse.desktop.enabled=true", "computerUse.desktop.image=registry.example.com/desktop:1.0")
+
+
+def _helm_failure(*settings: str) -> str:
+    helm = shutil.which("helm")
+    if helm is None:
+        pytest.skip("helm is unavailable")
+    command = [helm, "template", RELEASE, str(CHART)]
+    for setting in settings:
+        command.extend(["--set", setting])
+    result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8")
+    assert result.returncode != 0, f"render unexpectedly succeeded for {settings}"
+    return result.stderr
+
+
+def _desktop_objects(documents: list[dict]) -> list[dict]:
+    return [document for document in documents if document.get("metadata", {}).get("labels", {}).get("app.kubernetes.io/component") == "computer-desktop"]
+
+
+def test_computer_desktop_renders_nothing_by_default() -> None:
+    assert _desktop_objects(_render_chart()) == []
+    assert _values()["computerUse"]["desktop"]["image"] == "", "the chart must not default to any desktop image"
+
+
+@pytest.mark.parametrize(
+    ("settings", "fragment"),
+    [
+        (("computerUse.desktop.enabled=true",), "computerUse.desktop.image is required"),
+        (DESKTOP_ON, "computerUse.desktop needs a bearer token"),
+        ((*DESKTOP_ON, "secrets.OTHER=x"), "secrets.CUA_ENV_TOKEN"),
+        ((*DESKTOP_ON, "secrets.CUA_ENV_TOKEN=x", "computerUse.desktop.runAsUser=0"), "runAsUser"),
+        ((*DESKTOP_ON, "secrets.CUA_ENV_TOKEN=x", "computerUse.desktop.writablePaths={/tmp,/tmp}"), "twice"),
+        ((*DESKTOP_ON, "secrets.CUA_ENV_TOKEN=x", "computerUse.desktop.writablePaths={/dev/shm}"), "/dev/shm"),
+        ((*DESKTOP_ON, "secrets.CUA_ENV_TOKEN=x", "computerUse.desktop.writablePaths={/var/../etc}"), "normalized"),
+        ((*DESKTOP_ON, "secrets.CUA_ENV_TOKEN=x", "computerUse.desktop.networkPolicy.extraBlockedCIDRs={0.0.0.0/0}"), "extraBlockedCIDRs"),
+        ((*DESKTOP_ON, "secrets.CUA_ENV_TOKEN=x", "computerUse.desktop.networkPolicy.dns.podSelector=null"), "podSelector"),
+        ((*DESKTOP_ON, "secrets.CUA_ENV_TOKEN=x", "computerUse.desktop.networkPolicy.enabled=false"), "enabled"),
+        ((*DESKTOP_ON, "secrets.CUA_ENV_TOKEN=x", "computerUse.desktop.networkPolicy.extraBlockedCIDRs={::ffff:10.0.0.0/104}"), "IPv4-mapped"),
+        ((*DESKTOP_ON, "secrets.CUA_ENV_TOKEN=x", "computerUse.desktop.resources=null"), "requests and limits"),
+    ],
+)
+def test_computer_desktop_render_gates(settings: tuple[str, ...], fragment: str) -> None:
+    assert fragment in _helm_failure(*settings)
+
+
+@pytest.mark.parametrize(
+    ("settings", "expected_secret"),
+    [
+        (("secrets.CUA_ENV_TOKEN=x",), "deer-flow-deer-flow-provider"),
+        (("existingSecret=operator-secrets",), "operator-secrets"),
+        (("computerUse.desktop.token.secretName=desktop-token",), "desktop-token"),
+    ],
+)
+def test_computer_desktop_token_follows_the_gateway_secret(settings: tuple[str, ...], expected_secret: str) -> None:
+    documents = _render_chart(*DESKTOP_ON, *settings, release=RELEASE)
+    desktop = _container(documents, "desktop")
+    assert _secret_ref(desktop, "CUA_ENV_TOKEN") == {"name": expected_secret, "key": "CUA_ENV_TOKEN"}
+    if not settings[0].startswith("computerUse."):
+        gateway = _container(documents, "gateway")
+        assert {"secretRef": {"name": expected_secret}} in gateway["envFrom"], "the Gateway must read the same token as computer_use.remote.token"
+
+
+def test_computer_desktop_ingress_admits_only_this_releases_gateway() -> None:
+    documents = _render_chart(*DESKTOP_ON, "secrets.CUA_ENV_TOKEN=x", "computerUse.desktop.networkPolicy.ingressCIDRs={192.168.65.0/24}", "computerUse.desktop.service.type=NodePort", release=RELEASE)
+    gateway = _by_kind(documents, "Deployment", "-gateway")
+    policy = _by_kind(documents, "NetworkPolicy", "-desktop-ingress")
+    (rule,) = policy["spec"]["ingress"]
+    assert rule["from"] == [
+        {"podSelector": {"matchLabels": gateway["spec"]["selector"]["matchLabels"]}},
+        {"ipBlock": {"cidr": "192.168.65.0/24"}},
+    ]
+    assert rule["ports"] == [{"protocol": "TCP", "port": 3211}]
+    assert _by_kind(documents, "Service", "-desktop")["spec"]["type"] == "NodePort"
+    # Every desktop object is labelled for the release; no sandbox label leaks
+    # in, or the provisioner's orphan sweep would delete the desktop Pod.
+    desktop_pod = _by_kind(documents, "Deployment", "-desktop")["spec"]["template"]["metadata"]["labels"]
+    assert desktop_pod.get("app") != "deer-flow-sandbox"
+    assert {document["kind"] for document in _desktop_objects(documents)} == {"NetworkPolicy", "Service", "Deployment"}
+
+
+def test_computer_desktop_root_stays_read_only_unless_explicitly_relaxed() -> None:
+    # Nulling the value drops the default; it must not fall back to a writable root.
+    for setting, expected in (("computerUse.desktop.readOnlyRootFilesystem=null", True), ("computerUse.desktop.readOnlyRootFilesystem=false", False)):
+        documents = _render_chart(*DESKTOP_ON, "secrets.CUA_ENV_TOKEN=x", setting, release=RELEASE)
+        assert _container(documents, "desktop")["securityContext"]["readOnlyRootFilesystem"] is expected, setting
+
+
+def test_rendered_notes_print_the_desktop_base_url(tmp_path: Path) -> None:
+    notes = _render_notes(tmp_path, *DESKTOP_ON, "secrets.CUA_ENV_TOKEN=x")
+    assert "base_url: http://deer-flow-deer-flow-desktop.deer-flow.svc.cluster.local:3211" in notes
+    assert "does not load" not in notes
+    assert "base_url: http://" not in _render_notes(tmp_path / "off")
+    # A separate token Secret is not in the Gateway's envFrom; the notes say so.
+    separate = _render_notes(tmp_path / "separate", *DESKTOP_ON, "computerUse.desktop.token.secretName=desktop-token")
+    assert "desktop-token" in separate and "does not load" in separate
 
 
 # --- Published backend images (container.yaml / nightly.yaml) ---

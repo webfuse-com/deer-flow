@@ -388,7 +388,10 @@ test.describe("Sidebar navigation", () => {
       await expect(link).toHaveAttribute("href", href);
       await expect(link).toHaveAttribute("target", "_blank");
       await expect(link).toHaveAttribute("rel", "noopener noreferrer");
-      await expect(link.locator("svg")).toHaveClass(/text-muted-foreground/);
+      // Registry entries draw a bare icon in the muted link colour, as
+      // upstream #8315 does for its own entries.
+      await expect(link).toHaveClass(/text-muted-foreground/);
+      await expect(link.locator("svg")).toBeVisible();
     }
 
     await expect(

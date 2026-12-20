@@ -11,9 +11,11 @@ import {
   safeLocalStorage,
 } from "@/core/settings/local";
 import {
+  getSavedContextSnapshot,
   getBaseSettingsSnapshot,
   getThreadModelSnapshot,
   resolveThreadContext,
+  selectThreadModel,
   subscribe,
   updateLocalSettings,
 } from "@/core/settings/store";
@@ -165,30 +167,43 @@ describe("authenticated workspace preferences", () => {
       container.remove();
     }
   });
-  it("does not upload automatic model fallback or mask a later server model", async () => {
-    let finish!: (response: Response) => void;
-    mocks.fetch.mockImplementation(
-      () =>
-        new Promise<Response>((resolve) => {
-          finish = resolve;
+  it.each([false, true])(
+    "keeps the account model available after automatic fallback (retired override: %s)",
+    async (hasRetiredOverride) => {
+      const threadId = `slow-hydration-${hasRetiredOverride}`;
+      let finish!: (response: Response) => void;
+      mocks.fetch.mockImplementation(
+        () =>
+          new Promise<Response>((resolve) => {
+            finish = resolve;
+          }),
+      );
+      render(<Workspace />);
+      await waitFor(() => expect(mocks.fetch).toHaveBeenCalledTimes(1));
+      if (hasRetiredOverride) {
+        act(() => selectThreadModel(threadId, "retired-model"));
+      }
+      act(() =>
+        resolveThreadContext(threadId, {
+          model_name: "fallback",
+          mode: "pro",
         }),
-    );
-    render(<Workspace />);
-    await waitFor(() => expect(mocks.fetch).toHaveBeenCalledTimes(1));
-    act(() =>
-      resolveThreadContext("slow-hydration", {
-        model_name: "fallback",
-        mode: "pro",
-      }),
-    );
-    expect(
-      sessionStorage.getItem("deerflow.preferences.alice.pending"),
-    ).toBeNull();
-    expect(getThreadModelSnapshot("slow-hydration")).toBeUndefined();
-    finish(Response.json({ model_name: "server-choice", mode: "ultra" }));
-    await screen.findByText("true:server-choice:ultra");
-    expect(mocks.fetch).toHaveBeenCalledTimes(1);
-  });
+      );
+      expect(
+        sessionStorage.getItem("deerflow.preferences.alice.pending"),
+      ).toBeNull();
+      expect(getThreadModelSnapshot(threadId)).toBeUndefined();
+      expect(getSavedContextSnapshot().model_name).toBeUndefined();
+      expect(getSavedContextSnapshot().mode).toBeUndefined();
+      finish(Response.json({ model_name: "server-choice", mode: "ultra" }));
+      await screen.findByText("true:server-choice:ultra");
+      expect(getSavedContextSnapshot()).toMatchObject({
+        model_name: "server-choice",
+        mode: "ultra",
+      });
+      expect(mocks.fetch).toHaveBeenCalledTimes(1);
+    },
+  );
   it("restores server preferences after clearing browser storage and sends only edited fields", async () => {
     let server = {
       notification_enabled: false,

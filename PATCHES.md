@@ -15,9 +15,10 @@ a #7/#8 collision between the prompt blocks and the todo middleware). This
 file is now canonical; where older documents disagree, the section notes the
 alias. Baseline facts:
 
-- Upstream base: `04f741060` (`bytedance/main`, 2026-12-12), reached by the
-  merge-based sync of 2026-12-12 (acropolis `docs/DEERFLOW-SYNC.md`; previous
-  base `579b12bbe` of 2026-11-28, 203 upstream commits behind; before that
+- Upstream base: `44c5c96d2` (`bytedance/main`, 2026-12-20), reached by the
+  merge-based sync of 2026-12-20 (acropolis `docs/DEERFLOW-SYNC.md`; previous
+  base `04f741060` of 2026-12-12, 156 upstream commits behind; before that
+  `579b12bbe` of 2026-11-28; before that
   `1c286b933` of 2026-11-21; before that
   `66f00e7b8` of 2026-10-25; before that
   `65a18618` of 2026-10-10,
@@ -150,6 +151,31 @@ alias. Baseline facts:
   wrapper and #162's suggestions default. Upstream's sandbox `AGENTS.md` now
   sits 5 bytes under the 6 KiB guidance budget, so the #72/#166 pointer
   leaves it (this ledger carries both) and #93's tools note shrinks.
+- Sync 2026-12-20 in one line: #72's batch `str_replace` (`replacements`)
+  retires onto upstream #9190's `edits` (one validated write, a per-edit
+  placeholder guard); ordered edits with a per-entry `replace_all` stay
+  available through #73's `workspace_patch`, which every Atlas stack binds.
+  #130's hint exclusion folds into upstream #9327's
+  `SYNTHETIC_HINT_MESSAGE_NAMES`, and #67's subtask fallback moves onto
+  upstream #9494's `activeRunId` option. The sidebar patches (#65, #95, #116,
+  #167) are re-expressed on upstream #8315's nav registry: the fork's entries
+  live in `argus-nav-items.ts`, `NavTarget` gains `external` and `action`
+  kinds, and Scheduled tasks and Capabilities gate through `isEnabled`. #168
+  extends to upstream #8237's composer context ring, which neither chat page
+  wires. Re-expressed: #44 onto upstream #9252's fallback circuits, #75's
+  active request past todo reminders (#9314), #73's patch cap as its own
+  constant. Fixed on the way: upstream's Scheduled tasks list (#9063) calls
+  `list_by_user(..., include_latest_occurrence=...)`, which every Chronos
+  stack's `ChronosTaskRepo` would have refused with a TypeError (the acropolis
+  extension change lands first), and upstream #9492's pipe-into-shell check
+  moved the acropolis overlay's sandbox-audit anchor. Upstream's Telegram
+  files did not change, so nothing was ported into #40's sender. Two upstream
+  migrations (0067, 0068) arrive, both additive; `config_version` follows
+  upstream to 70 (per-model `fallbacks`). Upstream's middlewares `AGENTS.md`
+  fits the 6 KiB guidance budget only without the fork's carry pointer, which
+  leaves it. Fork tests follow upstream's model `fallbacks` and the fork's
+  renamed shard job; the replay helper's step limit rises to 150 (the
+  write/read replay now takes 101 steps).
 
 To see the live carry-list:
 
@@ -1053,6 +1079,7 @@ carry budget ledger.
 - Sync 2026-09-23: upstream #5309's expandable generic tool details render only in the token-usage `step_debug` inline mode, which this patch's UI never reaches; `tests/e2e/tool-call-details.spec.ts` skips its three debug cases (the debug-off case still runs).
 - Sync 2026-10-10: upstream's new chat-header scheduled-tasks button is shipped; it hides itself when the chat has no tasks. The sidebar still links Chronos. Upstream's new e2e `details share the browser panel and can reopen after drag collapse` (skill-usage.spec.ts) clicks the Browser trigger this patch removes, so it is skipped with a #65 reason, like the token-usage debug test.
 - Sync 2026-10-25: UI half DROPPED (decision d9): the chat header, subtask cards, export and message steps are upstream's again. `chat-page.tsx` and the agent chat page restore `TokenUsageIndicator` (with `ContextUsageBadge` only when token usage is off), `BrowserTrigger`, `pendingUsageMessages` and `tokenUsageInlineMode`; `subtask-card.tsx` (token totals) and `export-trigger.tsx` (Export label) are upstream files again; `sidecar-panel.tsx` keeps only #67's `activeRunId`. The Browser panel frame push and the screenshot click in `message-group.tsx` and `message-list.tsx` are restored too: the unledgered fork commit 408b037d5 ("retire browser panel", 2026-08-16) had removed them, and with the Browser trigger back they are needed (`message-group.tsx` is zero diff, `message-list.tsx` keeps only #67). The "hide an empty context badge" carry (c6851f981, 2026-08-23, folded into this patch, never ledgered on its own) is dropped with `context-usage-badge.tsx` and its unit test back to upstream's gauge placeholder; the fleet runs `token_usage.enabled: true`, so the header shows the Tokens control and that badge does not render anyway. `frontend/src/AGENTS.md` is upstream's byte for byte; our context-badge, token-totals and sidebar paragraph is gone. Re-enabled or restored to upstream (zero diff): `tests/e2e/skill-usage.spec.ts` (the browser-panel case skipped since 2026-10-10), `tool-call-details.spec.ts` (three debug cases skipped since 2026-09-23), `agent-chat.spec.ts`, `browser-feature.spec.ts`, and `subtask-card.dom.test.tsx` ("1,000 Tokens"). `workspace-simplification.spec.ts` became `argus-chat-header.spec.ts`: it asserts the Argus controls (#38 "Live Desktop & Browser", #88's icon-only Internalize) next to upstream's Tokens control (with the context percentage), Browser trigger and Export. KEPT: the sidebar navigation and the running-title glyph (not in d9's list) and the Telegram stage lock (backend, untouched).
+- Sync 2026-12-20: upstream #8315 replaced the hard-coded sidebar with a registry (`nav-registry.ts`) that users reorder and fold into More. The fork's entries move to `frontend/src/components/workspace/argus-nav-items.ts` (NEW): Apps (#167), Chronos (#116), Agora, Handbook and Feature requests, each gated by `argusEntries` in the nav gate context. `NavTarget` gains `external` (a new tab with `noopener`) and `action` kinds, which `workspace-nav-chat-list.tsx` renders in the menu and under More; Scheduled tasks and Capabilities gate through `isEnabled` (#116, #95). `nav-gate.ts` computes `externalScheduler`, `capabilityCenterEnabled` and `argusEntries`. Tests: `argus-workspace-nav.dom.test.tsx` (NEW); `nav-registry.test.ts` lists the fork's keys; `workspace-nav-chat-list.dom.test.tsx` is upstream's again. Upstream's new `tests/e2e/sidebar-customization.spec.ts` lists the fork's entries in its expected menus (11 rail buttons, not 7), runs at 1280x1000 so the longer list stays on screen for its pointer drags, and gives the Scheduled tasks case an external scheduler; `sidebar.spec.ts` checks the muted class on the external link, since registry entries draw a bare icon in the link's colour.
 
 ## Patch #61
 
@@ -1115,6 +1142,7 @@ carry budget ledger.
 - Sync 2026-09-11: re-expressed onto upstream's `wrap_model_call` design (cb24bc26 #5014 stops checkpointing base64 payloads, 3a6e681d #5306 reads active-sandbox images). `_describe_inputs` now reuses upstream's provenance-checked `_read_image_as_data_url`, so the replacement-sandbox/sha rules apply to the describe path too; the sync path sweeps stranded context and defers as before. DROPPED inside #20: the `legacy_base64` fallback for pre-#4138 checkpoints (upstream removed that read path; such images render as "file unavailable or changed"). Tests rewritten to the `ModelRequest` harness, +1 case (unreadable image -> placeholder). Carry is now additive only (103/0).
 - Sync 2026-10-10: the describe path goes through upstream's async authorization and `_describe_inputs` takes the request, so it reads blob refs and request-bound host copies like the raw-image path (otherwise it always answered "file unavailable").
 - Sync 2026-10-25: re-threaded onto upstream #6828/#6829's per-request image budget. `__init__` keeps upstream's `max_injected_images`/`max_injected_total_chars` and adds `vision_model_name`, `app_config`. `_describe_inputs(request)` now returns upstream's `_create_image_details_message(...)` (newest first, 4 images / 28 MiB, "Omitted viewed images: N", placeholders, plus #97's downscale); `_ainject_described` keeps every text block and replaces each `image_url` block with the vision model's description; `_describe_image` takes the data URL, and the description no longer repeats the file name (the bullet above it names the path). Tests: `test_describe_path_admits_and_downscales_like_the_raw_path`, new `test_describe_path_describes_only_admitted_images` (6 viewed, 4 described, "Omitted viewed images: 2.").
+- Sync 2026-12-20: upstream #9167 resolves (and may rebind) the host copy through `_resolve_host_path_for_request` on the raw-image path; the describe path keeps the yes/no `_host_path_matches_request`. The tests' host-read allowance patches both.
 
 ## Patch #21/#24
 
@@ -1588,6 +1616,7 @@ carry budget ledger.
 - Upstream status: none sent.
 - Sync 2026-09-23: kept. Upstream now also redacts httpx request URLs to scheme + host (`UrlRedactionFilter`); the WARNING pin stays as defense in depth and log-volume control. Two upstream WeCom/WeChat redaction tests raise the `httpx` logger to INFO locally, since the pin made them order-dependent.
 - Sync 2026-10-25: RE-EXPRESSED at the model boundary; this fixes a live regression. Since the 2026-09-23 sync upstream #5080 (e89b12815) retried an unattended blank final once in `LLMErrorHandlingMiddleware`, then returned "...returned an empty response after one automatic retry..." flagged `deerflow_error_fallback`, so the run ended `error` and #128 reported it to Chronos as failed (verified: atlas-nicholas 6f150e7d, 2026-10-21); `TerminalResponseMiddleware` (a post-tool blank final becomes a visible error fallback) would have done the same once that retry was exempted. Now `is_unattended_run(runtime)` (public, in `empty_final_retry_middleware.py`) reads `runtime.context["unattended"]` (set by `manager._resolve_run_params` and the playbook web-chat route, the same signal as `write_policy.py`); `llm_error_handling_middleware._raise_for_empty_response(response, *, unattended)` returns instead of raising for a blank stop on an unattended run (no retry, no fallback, the run succeeds, the manager's silence branch suppresses the send and #45 reports `silent`), and `TerminalResponseMiddleware._apply` returns None on unattended runs. A response with no AIMessage at all still raises and retries (malformed, not a blank final). Interactive runs and subagents (their context carries no `unattended`) keep upstream's behaviour. The httpx/httpcore WARNING pin in `app/gateway/app.py` is DROPPED: upstream's `UrlRedactionFilter` is installed on the `httpx` logger and every root handler by `configure_logging` at lifespan start (before channels), upstream's `test_logging_config.py` pins the `api.telegram.org/bot<token>` case, and a live probe through a real `httpx.Client` logged `POST https://api.telegram.org/<redacted>`; the two #44 test tweaks in `test_channel_file_attachments.py` are reverted to upstream. Operators will see httpx INFO request lines (scheme and host only) in the journal again. Tests: `test_unattended_empty_response.py` (new: unattended blank stop kept without retry, sync and async; interactive keeps retry and fallback; malformed response still retried; post-tool fallback skipped only when unattended; a real `create_agent` graph ends the 6f150e7d shape silently after 2 model calls, and an interactive run with the visible error after 3).
+- Sync 2026-12-20: upstream #9252 wraps model calls in fallback circuits; both empty-response sites now call `_raise_for_empty_response(response, unattended=is_unattended_run(...))` and then `_record_success(circuit_key, admission=admission)`. The Slack tier tests' model-config fakes gain `fallbacks=()`.
 
 ## Patch #45
 
@@ -1772,6 +1801,7 @@ carry budget ledger.
   `MessageList`/sidecar.
 - Sync 2026-10-10: the `owningRunIsActive` fallback now lives in upstream's `core/tasks/subtask-render.ts` (`collectRenderedSubtasks(..., activeRunId)`), which moved subtask collection out of `message-list.tsx`.
 - Sync 2026-10-25: kept. `activeRunId` is threaded again through both chat pages (rebuilt on upstream #7249), `sidecar-panel.tsx` and `message-list.tsx` (into `collectRenderedSubtasks`); `owningRunIsActive` in `core/tasks/subtask-result.ts` is untouched.
+- Sync 2026-12-20: upstream #9494 passes `activeRunId` to `collectRenderedSubtasks` as an option, so the fork's fifth positional argument goes; the owning-run fallback reads the option. `MessageList` keeps `null` for no active run and passes `activeRunId ?? undefined`.
 
 ## Patch #68
 
@@ -1896,8 +1926,9 @@ carry budget ledger.
 - Class: config-expressed (generic behavior with disabled defaults; Argus
   enables the soft budgets in Atlas project configuration).
 - Intent: Local models lose most wall time to a model round trip between each
-  tiny read and edit. `str_replace.replacements` applies up to 50 ordered edits
-  to one in-memory file copy and persists only when every entry succeeds.
+  tiny read and edit. `str_replace.replacements` applied up to 50 ordered edits
+  to one in-memory file copy and persisted only when every entry succeeded
+  (retired 2026-12-20 onto upstream #9190's `edits`).
   ToolProgressMiddleware can also issue soft hints after a configurable streak
   of successful read/search calls and at configurable total-call intervals so
   the model freezes findings and advances to implementation/verification.
@@ -1906,7 +1937,7 @@ carry budget ledger.
   `backend/packages/harness/deerflow/agents/middlewares/tool_progress_middleware.py`
   (EDITED), `backend/packages/harness/deerflow/config/tool_progress_config.py`
   (EDITED), `config.example.yaml` (EDITED).
-- Tests: `backend/tests/test_str_replace_batch.py` (ADDED),
+- Tests: `backend/tests/test_str_replace_batch.py` (DELETED 2026-12-20),
   `backend/tests/test_tool_progress_middleware.py` (EDITED),
   `backend/tests/test_config_duplicate_keys.py` (ADDED).
 - Delete-when: upstream provides atomic same-file edit batches and general
@@ -1916,6 +1947,7 @@ carry budget ledger.
 - Sync 2026-09-11, guidance budget: `backend/packages/harness/deerflow/sandbox/AGENTS.md` is 40,908 bytes upstream against a 40,960 soft budget enforced by `test_agent_guidance_check.py`, so this patch's paragraph there is now one clause, and the #81/#82 command-classification paragraph moved to `agents/middlewares/AGENTS.md`, which has room. Same cause in `backend/AGENTS.md` (#73's section condensed to one line) and `backend/app/gateway/AGENTS.md` (the #67 backend-half paragraph deleted with the patch half it described). Any fork sentence added to a near-budget upstream guidance file fails that gate.
 - Sync 2026-11-28: the batch loop calls upstream #8662's `_replace_keeping_line_endings` per entry; the `_match_line_endings` helper it used is gone upstream (left as merged, every batch edit raised NameError). A CRLF file keeps its endings; not-found and the batch error texts are unchanged. Return type follows upstream to `str | ToolMessage` (#8608 capacity results).
 - Sync 2026-12-12: batch mode skips upstream #8834's top-level `new_str` placeholder guard (`new_str` is None in a batch, so every batch edit raised AttributeError as merged) and runs it per entry instead; upstream's read-only roots (#8589) and refusal to write back a failed read (#9074) apply before the batch. Tests in `test_str_replace_batch.py`.
+- Sync 2026-12-20: the batch half RETIRED. Upstream #9190 ships `str_replace(edits=[{old_str, new_str}, ...])`: every anchor is found once in the original file, edits may not overlap, and one validated write follows; the placeholder guard runs per edit (checked against #72's test cases). What upstream does not have, ordered edits that build on each other and a per-entry `replace_all`, is #73's `workspace_patch`, which Atlas binds and the lead prompt already prefers for batches. `str_replace` is upstream's tool (`_StrReplaceArgs`, extra arguments forbidden, so a stale `replacements=` call gets a schema error); `_MAX_STR_REPLACE_BATCH_SIZE` became #73's `_MAX_WORKSPACE_PATCH_REPLACEMENTS`. `test_tool_args_schema_no_pydantic_warning.py` is upstream's again. The soft budgets and duplicate-key loading stay.
 
 ## Patch #73
 
@@ -1944,6 +1976,7 @@ carry budget ledger.
 - Follow-up 2026-10-25 (decision d5): adaptive reasoning DROPPED. Removed `adaptive_reasoning_middleware.py`, `config/adaptive_reasoning_config.py` and `test_adaptive_reasoning_middleware.py`; `build_middlewares(adaptive_reasoning_model=)`, the routine-model build in `_assemble_lead_agent`, and in `client.py` the cache-key entry and the hoisted `lead_model`/`routine_model` (the embedded client's model line is upstream's again; `test_client.py` key tuple restored); the `AppConfig.adaptive_reasoning` field, the `config.example.yaml` block and the README clause. A stack config's top-level `adaptive_reasoning:` block still loads (AppConfig allows extra keys) and is ignored: Atlas stacks set `enabled: false`; pyrrhus and `projects/_template` set `enabled: true`, so pyrrhus loses its no-thinking follow-ups. Pinned by `test_retired_patch_config_keys.py`. The `exit_code` meta key this patch added went with #143 (decision d6).
 - Sync 2026-11-28: `workspace_patch` matches through `_replace_keeping_line_endings` like `str_replace`. AIO reads now return CRLF intact (upstream #8662), so the literal `old in updated` check would have answered not-found on a CRLF file where it used to match and silently rewrite the file as LF.
 - Sync 2026-12-12: `workspace_inspect` and `workspace_patch` refuse a failed AIO read (as merged they hashed the error text and patched it into the file, the bug upstream #9074 fixed in `str_replace`); `workspace_patch` refuses read-only roots (#8589) and placeholder text as new content (#8834), like the other write tools. Tests in `test_workspace_batch_tools.py`.
+- Sync 2026-12-20: `workspace_patch` keeps its own cap, `_MAX_WORKSPACE_PATCH_REPLACEMENTS = 50` (the constant it shared with #72's retired batch), and sits after upstream #9190's `_StrReplaceTool` wrapper. The lead prompt keeps this patch's condensed File Management text against upstream's longer one; `test_lead_agent_prompt.py` checks the condensed upload line instead of upstream #9286's format list.
 
 ## Patch #74
 
@@ -1991,6 +2024,7 @@ carry budget ledger.
 - Sync 2026-09-23: `_active_user_request_text` uses `is_genuine_user_message` (upstream #5416), so a Human Input Card reply counts as the active request, matching upstream's preserved-request anchor.
 - Sync 2026-10-25: re-expressed onto upstream #6918's chunked compaction. `_active_user_request_text(state["messages"])` is passed from `compact_state`/`acompact_state` into `_summarize_with`/`_asummarize_with` (new keyword `active_user_request`). New `_bound_active_user_request` PII-redacts the request (the same `redact_text` as source and carry) and bounds it once per pass to a quarter of the step budget (`_ACTIVE_USER_REQUEST_BUDGET_DIVISOR = 4`), keeping head and tail around `[request shortened]`; whole when the budget is null; omitted with a warning when not even the marker fits (compaction then runs exactly as upstream's). `_next_summary_step` subtracts the request's tokens from `available`, and `_build_summary_input_text` counts them and renders the escaped `<active_user_request>` ahead of `<existing_summary>`/`<new_messages>`, only when there is history. Split per step: carry at most 1/2, request at most 1/4, source the rest. `release_policy_parameters` gains `active_user_request_budget_fraction: 0.25`. Tests (`test_summarization_summary_text.py`): the request in every chunk prompt with the three raw sections within budget (sync and async), a 1,000-character request with a 400 budget bounded with both ends kept while compaction still covers all history, a null budget keeps it whole, an unfittable request is omitted, the escaped block order. Upstream's `test_summarization_cost_recovery.py::test_exactly_64_chunks_can_finish_with_an_extra_fallback_attempt` sizes its 64-chunk source as `budget - carry - len("Human: current")` per call (the request rides in every call); `test_extension_system_model_calls.py` is upstream's (it stubs `_asummarize_prompt`, our lambda edit is obsolete).
 - Sync 2026-11-28: the prompt renders through upstream #7667's `_render_summary_prompt` (an unrenderable `summary_prompt` skips compaction instead of failing the turn) with the bounded active request still passed in; the policy fingerprint keeps `active_user_request_budget_fraction` next to upstream #8437's `reject_length_capped_summary` and detector names.
+- Sync 2026-12-20: the active request skips framework todo reminders (`is_todo_reminder_message`, upstream #9314), including pre-#2907 reminders without the hidden flag; `test_todo_compaction.py`'s retained-request case checks only the history part, since the request is shown once as `<active_user_request>`.
 
 ## Reverted patch #76
 
@@ -2356,6 +2390,7 @@ carry budget ledger.
 - Delete-when: upstream ships a config switch for the Capability Center, or
   Argus stacks make its saves durable.
 - 2026-10-10: `CapabilityCenterGate` renders nothing until hydration completes (`useSyncExternalStore` server snapshot false). The server never has the flag, and the page's Suspense boundary can hydrate after the sidebar already fetched it into the shared query cache, so rendering children then was a hydration mismatch (React #418; upstream's capability-center e2e after the bookmark-plugin e2e, deterministic locally, on CI for fork PR #89).
+- Sync 2026-12-20: the sidebar's Capabilities entry gates through the nav registry's `isEnabled` (`capabilityCenterEnabled !== false`), see #65.
 
 ## Patch #105
 
@@ -2513,6 +2548,7 @@ carry budget ledger.
 - Delete-when: Argus schedules run on DeerFlow's own scheduler.
 - Upstream status: not applicable.
 - Sync 2026-10-25: `scheduled-tasks/task-detail.tsx` keeps upstream's notification-group section (#6762), gated `!external` (`useScheduledTasksFeature().external`), and our `supports.limits || supports.stop_condition` gate on "Stops when" (#119, #120 share the file). `task-form-dialog.dom.test.tsx` merges the two `@/core/features/hooks` mocks into one (upstream's `groupNotifications`/`isLoading` plus our `supports`/`external`/`channels`); `afterEach` resets both.
+- Sync 2026-12-20: Scheduled tasks gates through the nav registry's `isEnabled` (`externalScheduler !== false`) and the Chronos link is an `external` entry in `argus-nav-items.ts`, see #65. Upstream #9063's list asks the repository for each task's latest occurrence (`list_by_user(..., include_latest_occurrence=...)`); acropolis's `ChronosTaskRepo` accepts the keyword and returns none (the sidebar run status is off, `sidebar_run_status: false`), and `test_scheduler_backend_class.py`'s fake does the same. Upstream #8620's admin `owner_user_id` reaches the same repository through list, get and pause.
 
 ---
 
@@ -2687,6 +2723,7 @@ carry budget ledger.
 - Tests: `backend/tests/test_skill_auto_routing_middleware.py` (bare word ignored, @mention routes, e-mail ignored, unlisted skills unchanged, hint names are not user messages, the block stays on the user request when a hint is appended).
 - Delete-when: upstream excludes injected hints from user-intent detection and offers mention-only routing.
 - Upstream status: (a) generic-upstreamable; (b) generic-upstreamable as a config list.
+- Sync 2026-12-20: (a) folds into upstream #9327, whose `SYNTHETIC_HINT_MESSAGE_NAMES` (`utils/messages.py`) `is_real_user_message` already skips; the fork adds `deadline_warning`, `forced_stop_synthesis` and `auto_skill_activation` to that set (marked `[argus patch #130]`; all three are request-only `request.override` messages) and drops its own `FRAMEWORK_HUMAN_MESSAGE_NAMES` and the extra check. (b) is unchanged.
 
 ## Patch #131
 
@@ -3040,6 +3077,7 @@ carry budget ledger.
 ---
 - Sync 2026-11-21: the palette is upstream's conversation search dialog with the apps, projects and tools of this patch on top; both sidebar rows open it.
 - Sync 2026-12-12: the app-window and briefcase icons move to `ARGUS_EXTENSION_ICONS`, which `extensionIcon()` falls back to (upstream #8759 exports `EXTENSION_ICONS`).
+- Sync 2026-12-20: the Apps entry is an `action` item in `argus-nav-items.ts` (order 25, after Agents) on upstream #8315's registry; it still shows the shortcut and opens the palette (`argus-workspace-nav.dom.test.tsx`).
 
 ## Patch #168
 
@@ -3051,6 +3089,7 @@ carry budget ledger.
 - Tests: `frontend/tests/e2e/browser-feature.spec.ts` (shown after an agent frame, hidden before, hidden when disabled), `agent-chat.spec.ts` (the agent's frame opens the panel; the trigger closes and reopens it), `argus-chat-header.spec.ts` (no token or context pill, no browser trigger without a frame; Export has no visible text), `skill-usage.spec.ts` (the panel-sharing test gets one agent browser frame so the trigger exists).
 - Delete-when: Argus wants upstream's header back, or the live browser stream works on Argus (then restore only the trigger).
 - Upstream status: none (deployment choice).
+- Sync 2026-12-20: upstream #8237 adds a context-window ring to the composer, fed by the same per-thread token-usage read this patch removed. Neither chat page passes it the context props, so the composer shows no ring either; the header keeps upstream #8958's background-worker trigger. Upstream's `tests/e2e/context-usage.spec.ts` (the ring on a phone) is skipped, and `argus-chat-header.spec.ts` asserts no `context-usage-ring`.
 
 ---
 
@@ -3314,6 +3353,15 @@ carry budget ledger.
 
 ## Dropped / deferred / re-expressed (v2.0.0 rebase record - do not re-add blindly)
 
+**Dropped at the 2026-12-20 upstream sync (base `04f741060` -> `44c5c96d2`):**
+
+- **#72's batch `str_replace` (`replacements`)**: upstream #9190's `edits`
+  validates every edit before one write and guards each against the elision
+  placeholder. Ordered edits with a per-entry `replace_all` remain in #73's
+  `workspace_patch`.
+- **#130's own hint-name list**: upstream #9327's `SYNTHETIC_HINT_MESSAGE_NAMES`;
+  the fork only adds three names to it.
+
 **Dropped at the 2026-11-21 upstream sync (base `66f00e7b8` -> `1c286b933`):**
 
 - **#92 per-subagent `thinking_enabled`**: upstream #7668 carries it, with
@@ -3525,6 +3573,7 @@ design or move it behind an extension point).
 | 2026-10-10 | bytedance/main 65a18618 (2026-10-10) -> sync/upstream-20261010 | 209 + merge | 329 | +26435 / -1884 | app-code excl. tests/docs: **7,515** (905 in `app/channels/`); tests: 5,276. Down 29 from the pin's 7,544 although #105 was added: #96, #87 and #86's MCP half retired, while re-expressing #20/#97, #49 and #93 onto upstream's larger designs costs lines back. 537 upstream commits in 17 days (about 32 a day); still 3.0x the 2,500 alarm. Levers unchanged (upstream #84, #68/#69, #66, #67's fallback, prompt.py) |
 | 2026-10-25 | bytedance/main 66f00e7b8 (2026-10-25) -> sync/upstream-20261025 (206defc45) | 230 + merges | 457 | +40549 / -2513 | app-code excl. tests/docs: **10,961** (1,518 in `app/channels/`); tests: 7,342. Down 969 from the pin's 11,930 (29daaca04 on base 65a18618) although the merge added #160-#165 (mostly ledgering carry that already existed): retired #58, #124, #132, #47, #93's catalog half, #91, #35; thinned #37, #57, #61, #65's UI half, #89, #97, #153; dropped #143-#146 (d6) and #4, #54, #7/#18, #41, #73's adaptive reasoning (d5). Most of the d5/d6 code lived in fork-only files, which this column does not count. `app/channels/` grew 137 lines: #150, #128, #45 and the coalescer re-expressed onto upstream #7104's admission and idempotency, and #6791 ported into `_telegram_sender.py`. Tests fell from 49,841 because `backend/.test_durations` is upstream's again. 472 upstream commits in 15 days; still 4.4x the 2,500 alarm |
 | 2026-12-12 | bytedance/main 04f741060 (2026-12-12) -> sync/upstream-20261212 | 405 incl. merges | 496 | +49207 / -2420 | app-code excl. tests/docs: **11,801** (2,093 in `app/channels/`); tests: 7,283. Down 19 from the pre-sync pin's 11,820 (586ef150c on base 579b12bbe): #125's durable-context half, #147's layout half and #89's header room retire, while the re-expressions and the four fixes to auto-merged code (#72, #73, #154, #156) add most of it back. 14 days since the last sync against a weekly cadence: 203 commits, 32 conflicted files. The 2026-11-21 and 2026-11-28 rows are in acropolis docs/DEERFLOW-SYNC.md |
+| 2026-12-20 | bytedance/main 44c5c96d2 (2026-12-20) -> sync/upstream-20261220 (2c70b8d81) | 412 incl. merges | 503 | +49311 / -2409 | app-code excl. tests/docs: **11,742** (2,093 in `app/channels/`); tests: 7,311. Down 109 from the pre-sync pin's 11,851 (804de9ee): #72's batch `str_replace` and #130's hint list retire onto upstream #9190 and #9327, #67's subtask fallback thins onto #9494, and the sidebar patches' edits to upstream files fall from 129 to 104 lines on upstream #8315's registry (their entries moved to the fork-only `argus-nav-items.ts`, 82 lines this column does not count). Eight days, 156 commits, 20 conflicted files (51 hunks); `app/channels/` unchanged |
 
 Methodology note (2026-07-02): the last column is now measured against the
 `v2.0.0` tag over files that exist at v2.0.0 (insertions+deletions), split

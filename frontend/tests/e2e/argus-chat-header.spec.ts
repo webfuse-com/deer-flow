@@ -84,6 +84,9 @@ test("chat header shows the Argus controls next to upstream's", async ({
   await expect(header.getByRole("button", { name: /Tokens/ })).toHaveCount(0);
   await expect(header.getByRole("status", { name: /Context/ })).toHaveCount(0);
   await expect(header).not.toContainText("25%");
+  // [argus patch #168] Nor does the composer show upstream #8237's context
+  // ring: the usage read it needs is the one this patch removed.
+  await expect(page.getByTestId("context-usage-ring")).toHaveCount(0);
   await expect(page.getByTestId("browser-trigger")).toHaveCount(0);
   await expect(
     header.getByRole("button", { name: "Live Desktop & Browser" }),
