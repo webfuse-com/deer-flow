@@ -151,6 +151,7 @@ from deerflow.agents.middlewares.tool_progress_middleware import is_near_duplica
 from deerflow.agents.middlewares.tool_result_meta import TOOL_META_KEY
 from deerflow.agents.middlewares.tool_transform_meta import tool_content_fingerprint, tool_result_source_digest
 from deerflow.runtime.events.catalog import MIDDLEWARE_LOOP_DETECTION_TAG
+from deerflow.utils.messages import LOOP_WARNING_MESSAGE_NAME
 
 # [argus patch #69] Jaccard similarity parameters mirror ToolProgressConfig's
 # defaults (jaccard_similarity_threshold=0.8, min_word_count_for_similarity=10)
@@ -1387,7 +1388,7 @@ class LoopDetectionMiddleware(AgentMiddleware[AgentState]):
             return request
         new_messages = [
             *request.messages,
-            HumanMessage(content=self._format_warning_message(warnings), name="loop_warning"),
+            HumanMessage(content=self._format_warning_message(warnings), name=LOOP_WARNING_MESSAGE_NAME),
         ]
         return request.override(messages=new_messages)
 

@@ -161,7 +161,9 @@ def drive_gateway(app, *, prompt: str, context: dict) -> list[dict]:
             # Keep replay close to the Gateway default. A tighter limit can
             # produce false golden drift when protocol-neutral middleware adds
             # graph steps without changing the streamed SSE contract.
-            "config": {"recursion_limit": 100},
+            # [argus] Fork middleware adds graph steps: write_read_file.ultra
+            # takes 101 since the 2026-12-20 sync. Atlas stacks run at 10000.
+            "config": {"recursion_limit": 150},
             "context": context,
             "stream_mode": ["values"],
         }

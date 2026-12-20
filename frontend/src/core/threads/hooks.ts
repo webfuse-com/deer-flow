@@ -21,12 +21,20 @@ import {
 import { toast } from "sonner";
 
 import type { PromptInputMessage } from "@/components/ai-elements/prompt-input";
+import { getToolCalls } from "@/core/messages/tool-calls";
 
 import { getAPIClient } from "../api";
 import { GatewayApiError } from "../api/errors";
 import { fetch } from "../api/fetcher";
 import { AuthQueryScopeContext } from "../auth/query-scope";
 import { getBackendBaseURL } from "../config";
+import {
+  buildWorkerReferenceMetadata,
+  readWorkerReferences,
+  shiftWorkerReferenceSpans,
+  WORKER_REFERENCES_KWARG,
+  type WorkerReferencePayload,
+} from "../coordination/references";
 import { useRunInputsEnabled } from "../features";
 import { useI18n } from "../i18n/hooks";
 import type { Locale } from "../i18n/locale";
@@ -45,6 +53,7 @@ import {
   isHiddenFromUIMessage,
 } from "../messages/utils";
 import type { FileInMessage } from "../messages/utils";
+import type { InputMode, ReasoningEffortValue } from "../models/reasoning";
 import { PROJECTS_QUERY_KEY } from "../projects/api";
 import type { LocalSettings } from "../settings";
 import { getThreadEffortOverride } from "../settings/store";
@@ -70,7 +79,10 @@ import {
 import { threadMatchesListFilter, type ThreadListFilter } from "./list-filter";
 import {
   dedupeMessagesByIdentity,
+  groupCheckpointTaskResults,
   insertByTrustedSeq,
+  isStaleTaskPlaceholder,
+  isUnmarkedTaskInput,
   isValidMessageSeq,
   MESSAGE_SEQ_KEY,
   mergeMessages,
@@ -93,6 +105,7 @@ import {
   buildThreadsSearchQueryOptions,
   DEFAULT_THREAD_SEARCH_PARAMS,
   filterThreadSearchResults,
+  THREAD_SEARCH_REFETCH_INTERVAL_MS,
   type ThreadSearchParams,
 } from "./thread-search-query";
 import {
@@ -146,7 +159,13 @@ export type ThreadStreamOptions = {
   restInterruptsError?: boolean;
 };
 
-type SendMessageOptions = {
+export type SendMessageOptions = {
+  /** Selection for this send, including an explicit clear of stale effort. */
+  resolvedSelection?: {
+    model_name: string;
+    mode: InputMode;
+    reasoning_effort: ReasoningEffortValue | undefined;
+  };
   attachmentUploads?: AttachmentUploadSession;
   additionalKwargs?: Record<string, unknown>;
   additionalInputMessages?: Message[];
@@ -298,7 +317,7 @@ export function getToolResultStatus(
     if (message.type !== "ai") {
       continue;
     }
-    for (const toolCall of message.tool_calls ?? []) {
+    for (const toolCall of getToolCalls(message)) {
       if (toolCall.name === toolName && toolCall.id) {
         latestToolCallId = toolCall.id;
         latestToolCallIndex = messageIndex;
@@ -640,12 +659,31 @@ function findMessageRunIdByIdentity(
   return undefined;
 }
 
+function isStaleTaskRow(previous: RunMessage | undefined, next: RunMessage) {
+  return (
+    previous !== undefined &&
+    isStaleTaskPlaceholder(
+      previous.content,
+      next.content,
+      previous.run_id,
+      next.run_id,
+    )
+  );
+}
+
 function dedupeRunMessagesByIdentity(messages: RunMessage[]): RunMessage[] {
   const lastIndexByIdentity = new Map<string, number>();
   messages.forEach((message, index) => {
     const identity = messageIdentity(message.content);
     if (identity) {
-      lastIndexByIdentity.set(`${message.run_id}:${identity}`, index);
+      const key = `${message.run_id}:${identity}`;
+      const previous = lastIndexByIdentity.get(key);
+      if (
+        previous === undefined ||
+        !isStaleTaskRow(messages[previous], message)
+      ) {
+        lastIndexByIdentity.set(key, index);
+      }
     }
   });
 
@@ -833,12 +871,12 @@ export function buildThreadMessagesPageUrl(
 export function flattenThreadHistoryPages(
   pages: ThreadMessagesPageResponse[],
 ): RunMessage[] {
-  return dedupeRunMessagesByIdentity(
-    pages
-      .slice()
-      .reverse()
-      .flatMap((page) => page.data),
-  );
+  // Reconciliation and export need both copies to pair the latest content
+  // with its earliest seq, e.g. a task result arriving after Steer.
+  return pages
+    .slice()
+    .reverse()
+    .flatMap((page) => page.data);
 }
 
 /** Read persisted history independently of the loaded UI and compacted state. */
@@ -905,7 +943,10 @@ export function reconcileThreadHistoryRows(
 
   const rowsBySeq = new Map<number, RunMessage>();
   for (const row of sourceRows) {
-    rowsBySeq.set(row.seq, row);
+    // A retained result may already be anchored at its placeholder's seq.
+    if (!isStaleTaskRow(rowsBySeq.get(row.seq), row)) {
+      rowsBySeq.set(row.seq, row);
+    }
   }
 
   const sortedRows = [...rowsBySeq.values()].sort(
@@ -1191,6 +1232,8 @@ export function restoreLocalTurnMessageOrder(
  */
 export function restoreReconnectedTurnMessageOrder(
   messages: Message[],
+  checkpoint = messages,
+  activeRunId?: string,
 ): Message[] {
   let humanIndex = -1;
   for (let index = messages.length - 1; index >= 0; index--) {
@@ -1203,6 +1246,31 @@ export function restoreReconnectedTurnMessageOrder(
   if (humanIndex <= 0) {
     return messages;
   }
+
+  // Steer is input within the running turn. Older snapshots may only
+  // identify it by the pending task slot immediately before that input.
+  // Check the original slot before history replaces it with a result.
+  const human = messages[humanIndex]!;
+  if (
+    human.additional_kwargs?.run_input_id ||
+    isUnmarkedTaskInput(
+      activeRunId,
+      messages[humanIndex - 2],
+      messages[humanIndex - 1],
+      human,
+    )
+  )
+    return messages;
+  if (
+    human.id &&
+    checkpoint.some(
+      (m, index) =>
+        m.type === "human" &&
+        m.id === human.id &&
+        checkpoint[index - 1]?.additional_kwargs?.subagent_pending === true,
+    )
+  )
+    return messages;
 
   // Only the segment since the previous visible human can belong to the
   // active turn; older turns are anchored by their own human message.
@@ -2148,6 +2216,73 @@ function isThreadMissingError(error: unknown): boolean {
   return status === 403 || status === 404;
 }
 
+function combineAbortSignals(
+  ...signals: Array<AbortSignal | undefined>
+): AbortSignal | undefined {
+  const active = signals.filter(
+    (signal): signal is AbortSignal => signal != null,
+  );
+  if (active.length === 0) return undefined;
+  if (active.length === 1) return active[0];
+  if (typeof AbortSignal.any === "function") {
+    return AbortSignal.any(active);
+  }
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  for (const signal of active) {
+    if (signal.aborted) {
+      controller.abort();
+      return controller.signal;
+    }
+    signal.addEventListener("abort", onAbort, { once: true });
+  }
+  return controller.signal;
+}
+
+function withUnmountAbortClient<T extends ReturnType<typeof getAPIClient>>(
+  baseClient: T,
+  getUnmountSignal: () => AbortSignal | undefined,
+): T {
+  const runs = baseClient?.runs;
+  if (
+    !runs ||
+    (typeof runs.joinStream !== "function" && typeof runs.stream !== "function")
+  ) {
+    return baseClient;
+  }
+  const wrappedRuns = Object.create(runs) as typeof runs;
+  if (typeof runs.joinStream === "function") {
+    wrappedRuns.joinStream = ((
+      threadId: Parameters<typeof runs.joinStream>[0],
+      runId: Parameters<typeof runs.joinStream>[1],
+      options?: Parameters<typeof runs.joinStream>[2],
+    ) => {
+      const nextOptions =
+        options instanceof AbortSignal
+          ? { signal: combineAbortSignals(options, getUnmountSignal()) }
+          : {
+              ...options,
+              signal: combineAbortSignals(options?.signal, getUnmountSignal()),
+            };
+      return runs.joinStream(threadId, runId, nextOptions);
+    }) as typeof runs.joinStream;
+  }
+  if (typeof runs.stream === "function") {
+    wrappedRuns.stream = ((
+      threadId: Parameters<typeof runs.stream>[0],
+      assistantId: Parameters<typeof runs.stream>[1],
+      payload?: Parameters<typeof runs.stream>[2],
+    ) =>
+      runs.stream(threadId, assistantId, {
+        ...payload,
+        signal: combineAbortSignals(payload?.signal, getUnmountSignal()),
+      })) as typeof runs.stream;
+  }
+  const wrappedClient = Object.create(baseClient) as T;
+  wrappedClient.runs = wrappedRuns;
+  return wrappedClient;
+}
+
 export function useThreadStream({
   threadId,
   displayThreadId,
@@ -2408,8 +2543,29 @@ export function useThreadStream({
     [],
   );
 
+  // Abort in-flight SSE connections on unmount without cancelling the server run
+  // (the SDK's useStream leaves joinStream sockets open on unmount, which exhausts
+  // the browser's 6-connection HTTP/1.1 pool when side panels open and close).
+  const unmountAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    unmountAbortRef.current = controller;
+    return () => {
+      controller.abort();
+      if (unmountAbortRef.current === controller) {
+        unmountAbortRef.current = null;
+      }
+    };
+  }, []);
+  const baseClient = getAPIClient(isMock);
+  const streamClient = useMemo(
+    () =>
+      withUnmountAbortClient(baseClient, () => unmountAbortRef.current?.signal),
+    [baseClient],
+  );
+
   const thread = useStream<AgentThreadState>({
-    client: getAPIClient(isMock),
+    client: streamClient,
     assistantId,
     threadId: onStreamThreadId,
     reconnectOnMount: true,
@@ -2574,8 +2730,8 @@ export function useThreadStream({
         return;
       }
 
-      if (eventType === "llm_retry") {
-        const e = event as { type: "llm_retry"; message?: unknown };
+      if (eventType === "llm_retry" || eventType === "llm_model_fallback") {
+        const e = event as { type: string; message?: unknown };
         if (typeof e.message === "string" && e.message.trim()) {
           toast(e.message);
         }
@@ -3167,6 +3323,20 @@ export function useThreadStream({
       sendInFlightRef.current = true;
 
       const text = message.text.trim();
+      const leading = message.text.length - message.text.trimStart().length;
+      let additionalKwargs = options?.additionalKwargs;
+      if (leading && additionalKwargs?.[WORKER_REFERENCES_KWARG]) {
+        additionalKwargs = {
+          ...additionalKwargs,
+          [WORKER_REFERENCES_KWARG]: buildWorkerReferenceMetadata(
+            shiftWorkerReferenceSpans(
+              readWorkerReferences(additionalKwargs, message.text),
+              text,
+              -leading,
+            ),
+          ),
+        };
+      }
 
       // Capture the current human message count before showing optimistic
       // messages so we can wait for the server's copy of the user input.
@@ -3220,7 +3390,7 @@ export function useThreadStream({
           id: humanMessageId,
           content: text ? [{ type: "text", text }] : "",
           additional_kwargs: buildHumanMessageAdditionalKwargs(
-            options?.additionalKwargs,
+            additionalKwargs,
             optimisticFiles,
           ),
         });
@@ -3291,7 +3461,7 @@ export function useThreadStream({
                     {
                       ...humanMessage,
                       additional_kwargs: buildHumanMessageAdditionalKwargs(
-                        options?.additionalKwargs,
+                        additionalKwargs,
                         uploadedFiles,
                       ),
                     },
@@ -3334,7 +3504,7 @@ export function useThreadStream({
           {
             messages: buildThreadSubmitMessages({
               text,
-              additionalKwargs: options?.additionalKwargs,
+              additionalKwargs,
               additionalInputMessages: options?.additionalInputMessages,
               filesForSubmit: uploadedFiles,
               humanMessageId,
@@ -3350,7 +3520,7 @@ export function useThreadStream({
               recursion_limit: THREAD_RUN_RECURSION_LIMIT,
             },
             context: buildRunContext({
-              settings: context,
+              settings: { ...context, ...options?.resolvedSelection },
               threadId,
               locale,
               extraContext,
@@ -3742,6 +3912,7 @@ export function useThreadStream({
       humanMessageId: string,
       replacementText: string,
       additionalKwargs?: Record<string, unknown>,
+      workerReferences?: WorkerReferencePayload[],
     ) => {
       if (!humanMessageId) {
         return false;
@@ -3762,6 +3933,7 @@ export function useThreadStream({
               body: JSON.stringify({
                 human_message_id: humanMessageId,
                 replacement_text: replacementText,
+                worker_references: workerReferences,
               }),
             },
           );
@@ -3839,6 +4011,7 @@ export function useThreadStream({
     }
   }, [persistedMessages, threadId]);
 
+  const streamingRunId = thread.isLoading ? knownActiveRunId : undefined;
   // The transient-bridge refs mutate in lockstep with stream/history updates
   // already captured by these deps, and resolveTransientHistoryBridge is
   // idempotent for entries canonical history has absorbed, so memoizing on the
@@ -3900,7 +4073,11 @@ export function useThreadStream({
       }
     }
     return localTurnAnchor === null
-      ? restoreReconnectedTurnMessageOrder(merged)
+      ? restoreReconnectedTurnMessageOrder(
+          merged,
+          renderMessages,
+          streamingRunId,
+        )
       : restoreLocalTurnMessageOrder(
           merged,
           localTurnAnchor.baselineIdentities,
@@ -3913,6 +4090,7 @@ export function useThreadStream({
     currentViewThreadId,
     previouslyRenderedOrder,
     renderMessages,
+    streamingRunId,
     threadId,
     transientHistoryOrder,
     visibleHistory,
@@ -4010,6 +4188,14 @@ export function useThreadStream({
     ],
   );
 
+  const displayMessages = useMemo(
+    () =>
+      hasMoreHistory
+        ? groupCheckpointTaskResults(mergedMessages, renderMessages)
+        : mergedMessages,
+    [hasMoreHistory, mergedMessages, renderMessages],
+  );
+
   // Merge history, live stream, and optimistic messages for display
   // History messages may overlap with thread.messages; thread.messages take precedence
   const mergedThread = {
@@ -4021,11 +4207,12 @@ export function useThreadStream({
         !completedRunIdsRef.current.has(knownActiveRunId)),
     stop: stopThread,
     values: hasVisibleStreamState ? thread.values : EMPTY_THREAD_VALUES,
-    messages: mergedMessages,
+    messages: displayMessages,
   } as typeof thread;
 
   return {
     thread: mergedThread,
+    isStreamActive: thread.isLoading,
     pendingUsageMessages,
     sendMessage,
     regenerateMessage,
@@ -4437,7 +4624,10 @@ export function useInfiniteThreads(
     sortOrder: "desc",
     select: ["thread_id", "updated_at", "values", "metadata"],
   },
-  { enabled = true }: { enabled?: boolean } = {},
+  {
+    enabled = true,
+    watchExecution = false,
+  }: { enabled?: boolean; watchExecution?: boolean } = {},
 ) {
   const apiClient = getAPIClient();
   return useInfiniteQuery<
@@ -4459,7 +4649,20 @@ export function useInfiniteThreads(
     getNextPageParam: (lastPage, allPages) =>
       getInfiniteThreadsNextPageParam(lastPage, allPages),
     select: selectInfiniteThreads,
-    refetchOnWindowFocus: false,
+    // The workspace sidebar outlives the stream when the user opens another
+    // chat. Refresh its shared list, not one runs endpoint per sidebar row.
+    refetchInterval: (query) =>
+      watchExecution &&
+      query.state.data?.pages.some((page) =>
+        page.threads.some(
+          ({ execution_status }) =>
+            execution_status === "running" || execution_status === "queued",
+        ),
+      )
+        ? THREAD_SEARCH_REFETCH_INTERVAL_MS
+        : false,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: watchExecution,
     enabled,
   });
 }

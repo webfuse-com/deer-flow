@@ -42,6 +42,25 @@ def is_blank_text(content: Any) -> bool:
     return len(stripped) <= 3 and re.search(r"\w", stripped) is None
 
 
+#: Names of transient HumanMessages a middleware appends to one model request
+#: (progress, loop and budget hints). They never enter graph state, so helpers
+#: that also inspect request copies must not mistake them for caller input.
+PROGRESS_HINT_MESSAGE_NAME = "progress_hint"
+LOOP_WARNING_MESSAGE_NAME = "loop_warning"
+BUDGET_WARNING_MESSAGE_NAME = "budget_warning"
+SYNTHETIC_HINT_MESSAGE_NAMES = frozenset(
+    {
+        PROGRESS_HINT_MESSAGE_NAME,
+        LOOP_WARNING_MESSAGE_NAME,
+        BUDGET_WARNING_MESSAGE_NAME,
+        # [argus patch #130] The fork's request-only hints: RunDeadlineMiddleware,
+        # ForcedStopSynthesisMiddleware and SkillAutoRoutingMiddleware.
+        "deadline_warning",
+        "forced_stop_synthesis",
+        "auto_skill_activation",
+    }
+)
+
 #: Server-owned mark the Gateway stamps on an untrusted caller's message when it
 #: carries a framework marker (``hide_from_ui``, a ``summary`` name) that would
 #: otherwise make the input guardrail skip it.  The marker keeps doing its
@@ -318,34 +337,42 @@ def restore_original_human_message(message: HumanMessage) -> HumanMessage:
     )
 
 
-# [argus patch #130] HumanMessages middleware appends to a model request.
-# They are visible to the model (no hide_from_ui) but are not the user's words.
-FRAMEWORK_HUMAN_MESSAGE_NAMES: frozenset[str] = frozenset(
-    {
-        "progress_hint",  # ToolProgressMiddleware
-        "deadline_warning",  # RunDeadlineMiddleware
-        "budget_warning",  # TokenBudgetMiddleware
-        "loop_warning",  # LoopDetectionMiddleware
-        "forced_stop_synthesis",  # ForcedStopSynthesisMiddleware
-        "auto_skill_activation",  # SkillAutoRoutingMiddleware
-    }
-)
+def is_synthetic_hint_metadata(additional_kwargs: Mapping[str, Any] | None, name: Any) -> bool:
+    """Return whether metadata/name identify a transient framework hint.
+
+    A caller-supplied message may carry one of these names; the Gateway marks
+    such content with :data:`UNTRUSTED_INPUT_KEY` (or sanitization frames it
+    with :data:`ORIGINAL_USER_CONTENT_KEY`), and that is caller input, not a
+    framework hint. Truthiness matches the other untrusted-input readers so a
+    persisted truthy mark cannot disagree with the guardrail.
+    """
+    if not isinstance(name, str) or name not in SYNTHETIC_HINT_MESSAGE_NAMES:
+        return False
+    if isinstance(additional_kwargs, Mapping):
+        if additional_kwargs.get(UNTRUSTED_INPUT_KEY):
+            return False
+        if isinstance(additional_kwargs.get(ORIGINAL_USER_CONTENT_KEY), str):
+            return False
+    return True
+
+
+def is_synthetic_hint_message(message: object) -> bool:
+    """Return whether *message* is a transient framework hint for one model call."""
+    if not isinstance(message, HumanMessage):
+        return False
+    return is_synthetic_hint_metadata(getattr(message, "additional_kwargs", None), getattr(message, "name", None))
 
 
 def is_real_user_message(message: object) -> bool:
     """Return whether ``message`` is a real user-authored HumanMessage.
 
-    Middleware-injected hidden HumanMessages and summarization markers should not
-    drive user-intent features such as slash-skill activation or MCP routing.
+    Middleware-injected hidden HumanMessages, transient synthetic hints and
+    summarization markers should not drive user-intent features such as
+    slash-skill activation or MCP routing.
     """
     if not isinstance(message, HumanMessage):
         return False
-    if message.name == SUMMARY_MESSAGE_NAME:
-        return False
-    # [argus patch #130] a progress hint or deadline warning appended to the
-    # request is not the request: auto skill routing re-targeted it, found no
-    # skill, and dropped its block for one call (two prefix-cache misses).
-    if message.name in FRAMEWORK_HUMAN_MESSAGE_NAMES:
+    if message.name == SUMMARY_MESSAGE_NAME or is_synthetic_hint_message(message):
         return False
     if message.additional_kwargs.get("hide_from_ui"):
         return False

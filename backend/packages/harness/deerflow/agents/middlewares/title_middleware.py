@@ -278,10 +278,18 @@ class TitleMiddleware(AgentMiddleware[TitleMiddlewareState]):
         # [argus patch #123] Fast title models (gpt-oss on Cerebras) wrap the
         # title in Markdown (**...**, # ...); the sidebar shows it literally.
         title = title.strip("*_#` \t").strip('"').strip("'").strip()
+        # Same one-line rule as the local fallback: a model can answer with a
+        # line break inside the title, which would break a one-row title display.
+        title = " ".join(title.split())
         return title[: config.max_chars] if len(title) > config.max_chars else title
 
     def _fallback_title(self, user_msg: str) -> str:
-        if not user_msg.strip():
+        # A title is a one-line label. Collapse line breaks, tabs and repeated
+        # spaces before measuring: a multi-line first message would otherwise
+        # carry its line breaks into the title, and leading whitespace could
+        # use up the whole budget and leave only the ellipsis.
+        user_msg = " ".join(user_msg.split())
+        if not user_msg:
             return "New Conversation"
 
         config = self._get_title_config()
