@@ -93,7 +93,32 @@ async function dragByHandle(
   await page.mouse.up();
 }
 
+// [argus patch #116] Scheduled tasks shows only with an external scheduler
+// (Chronos) behind the page, as on Atlas stacks; without one, the default in
+// these mocks, the Chronos link stands in for it.
+function withExternalScheduler(page: Page) {
+  void page.route("**/api/features", (route) =>
+    route.fulfill({
+      json: {
+        agents_api: { enabled: true },
+        scheduled_tasks: {
+          available: true,
+          running: true,
+          tool_enabled: true,
+          external: true,
+        },
+      },
+    }),
+  );
+}
+
 test.describe("sidebar customization", () => {
+  // [argus] The fork's entries (argus-nav-items.ts: Apps, Chronos, Agora,
+  // Handbook, Feature Requests) sit among upstream's by their order, so the
+  // expected menus list them, and the window is tall enough to keep every row
+  // of the longer list on screen for the pointer drags.
+  test.use({ viewport: { width: 1280, height: 1000 } });
+
   test("keeps the shipped order and puts More last by default", async ({
     page,
   }) => {
@@ -188,8 +213,12 @@ test.describe("sidebar customization", () => {
         "Search",
         "Chats",
         "Agents",
-        "Scheduled tasks",
+        "Apps",
+        "Chronos",
         "Token usage",
+        "Agora",
+        "Handbook",
+        "Feature Requests",
         "More",
       ]);
   });
@@ -240,8 +269,12 @@ test.describe("sidebar customization", () => {
       "Chats",
       "Search",
       "Agents",
-      "Scheduled tasks",
+      "Apps",
+      "Chronos",
       "Token usage",
+      "Agora",
+      "Handbook",
+      "Feature Requests",
       "Capability Center",
     ]);
 
@@ -253,8 +286,12 @@ test.describe("sidebar customization", () => {
         "Chats",
         "Search",
         "Agents",
-        "Scheduled tasks",
+        "Apps",
+        "Chronos",
         "Token usage",
+        "Agora",
+        "Handbook",
+        "Feature Requests",
         "Capability Center",
         "More",
       ]);
@@ -282,6 +319,7 @@ test.describe("sidebar customization", () => {
       more: ["scheduled-tasks"],
     });
     mockLangGraphAPI(page, { threads: [] });
+    withExternalScheduler(page);
     await page.goto("/workspace/chats/new");
     await expect(navButtons(page).first()).toContainText("Search");
     await expect.poll(() => navLabels(page)).not.toContain("Scheduled tasks");
@@ -381,7 +419,11 @@ test.describe("sidebar customization", () => {
         "Token usage",
         "Chats",
         "Agents",
-        "Scheduled tasks",
+        "Apps",
+        "Chronos",
+        "Agora",
+        "Handbook",
+        "Feature Requests",
         "Capability Center",
         "More",
       ]);
@@ -604,8 +646,12 @@ test.describe("sidebar customization", () => {
       "Search",
       "Chats",
       "Agents",
-      "Scheduled tasks",
+      "Apps",
+      "Chronos",
       "Token usage",
+      "Agora",
+      "Handbook",
+      "Feature Requests",
       "Capability Center",
       "More",
     ]);
@@ -657,8 +703,12 @@ test.describe("sidebar customization", () => {
       "Search",
       "Chats",
       "Agents",
-      "Scheduled tasks",
+      "Apps",
+      "Chronos",
       "Token usage",
+      "Agora",
+      "Handbook",
+      "Feature Requests",
       "Capability Center",
       "More",
     ]);
@@ -903,8 +953,12 @@ test.describe("sidebar customization", () => {
       "Search",
       "Chats",
       "Agents",
-      "Scheduled tasks",
+      "Apps",
+      "Chronos",
       "Token usage",
+      "Agora",
+      "Handbook",
+      "Feature Requests",
       "Capability Center",
       "More",
     ];
@@ -1153,7 +1207,7 @@ test.describe("sidebar customization", () => {
         rail.locator(
           '[data-workspace-nav="true"] [data-sidebar="menu-button"]',
         ),
-      ).toHaveCount(7);
+      ).toHaveCount(11); // [argus] 7 upstream, plus the fork's 4 net
       await expect(moreButton).toBeAttached();
 
       // At 740x360 with the default menu, the icon rail overflows vertically
