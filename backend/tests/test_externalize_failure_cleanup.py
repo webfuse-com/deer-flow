@@ -159,7 +159,8 @@ print(json.dumps({"modes": modes, "content": published.read_text(encoding="utf-8
     completed = subprocess.run([sys.executable, "-c", script, str(tmp_path), str(mask)], capture_output=True, text=True, timeout=30, check=True)
     observed = json.loads(completed.stdout)
     assert observed["content"] == "Complete output"
-    assert observed["modes"] == [0o600] * 3
+    # [argus patch #182] 0o644 under the umask: the mounted sandbox reads as another UID.
+    assert observed["modes"] == [0o644 & ~mask] * 3
 
 
 def test_exclusive_creation_collision_preserves_other_writers_temp(tmp_path, monkeypatch):

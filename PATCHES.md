@@ -344,6 +344,7 @@ half is upstreamable, the Argus behavior lives in project config).
 | [#179](#patch-179) | A playbook fire may name the `event` run tier (`tier: event`, the only value): the tier rides `metadata['argus_tier']` (and a fresh web chat's run context), so #174's policy picks the agent and caps the run, and the response echoes the tier. Refused at the route: no valid `tiers.event` policy or a missing agent (409), no `topic_id` of its own or an existing web chat (422), since admission binds the tier to the thread. `event` joins `POLICY_TIERS`, ranked above `owner` and below `private` and `public`. The policy entry and the caller are acropolis's (RFD 1768, slice 9) | argus-edit | this PR |
 | [#180](#patch-180) | SQLite bootstrap is serialised across processes: an `flock` on `<db>.bootstrap.lock` beside the database is held for the whole reflect-and-act sequence (after the in-process lock, polled so the event loop stays free, kernel-released if the holder dies), so two uvicorn workers of one Gateway no longer race a migration. In-memory databases and platforms without `fcntl` keep the in-process lock alone. |
 | [#181](#patch-181) | The startup thread-directory upgrade (upstream #8829) skips a thread link that resolves inside the data volume: the relative links acropolis's Telegram owner migration left at each moved thread's old path stay in place, are not counted as a second spelling of the thread, and no longer stop the gateway from starting. A link out of the volume, a linked bucket and `scripts/migrate_user_isolation.py` still refuse as upstream wrote it. |
+| [#182](#patch-182) | Saved tool outputs (`.tool-results`, written and restored by ToolOutputBudgetMiddleware) are created with mode `0o644` under the umask instead of upstream #9401's `0o600`, so a mounted AIO sandbox, which reads them as its own user, can parse them in the shell again. Never group- or world-writable. |
 
 Dropped / deferred / not-carried records are at the bottom, followed by the
 carry budget ledger.
@@ -3348,6 +3349,24 @@ carry budget ledger.
 - Roll-out: rides the next acropolis pin bump. The upgrade runs once per data volume, at that stack's first start on the new image.
 - Delete-when: the Telegram compat links are removed from every stack (they only serve `/f/` links minted before 2026-10-11), or upstream's upgrade accepts in-volume links.
 - Upstream status: none sent (Argus data shape).
+
+---
+
+## Patch #182
+
+**Patch #182 - Saved tool outputs stay readable by the mounted sandbox** (2026-12-21)
+
+- Class: argus-edit (`deerflow/agents/middlewares/tool_output_budget_middleware.py`: `_StorageDir.open_private` creates with `0o644`).
+- Intent: upstream #9401 (in the 2026-12-20 sync) creates every saved tool output, on first publication and on blob recovery, with a fixed `0o600`. On Argus the gateway owns thread storage (root in its rootless container) while the per-thread AIO sandbox mounts `/mnt/user-data/outputs` and runs its shell server as `gem` (uid 1000), so every agent `python3`, `cat` or `grep` on a saved output failed with "Permission denied". Found at the 145d7d4e canary (2026-12-21) before any stack hit it; in the 14 days before, Atlas agents opened a saved output from the shell about 1,640 times (mostly `python3` parsing JSON). `read_file` was never affected: #166 reads the gateway's own copy.
+- Behavior:
+  - Saved outputs and their `.tool-output-*.tmp` staging files are created `0o644` narrowed by the umask: the owner reads and writes, others only read (`0o644` under the usual `022`, `0o600` under `077`). Never group- or world-writable, whatever the umask.
+  - Unchanged from upstream: exclusive creation of a unique staging file, the mode set at creation before the first byte, atomic replacement, the directory-descriptor and path fallbacks, and digest-matching restores reused without changing their mode.
+- Why carry: upstream's documented alternative is to run every gateway as the sandbox reader's UID, which on Argus changes the user each gateway runs as and its access to thread storage, config and the socket proxy. Before #9401 the files were `0o644` under the gateway's umask, so this restores last week's exposure and nothing wider.
+- Files: `backend/packages/harness/deerflow/agents/middlewares/tool_output_budget_middleware.py`, `backend/packages/harness/deerflow/agents/middlewares/TOOL_OUTPUT_PERSISTENCE.md`.
+- Tests: upstream's `test_published_output_is_owner_only` (`backend/tests/test_externalize_failure_cleanup.py`) and `test_blob_restore_keeps_outputs_owner_only` (`backend/tests/test_tool_output_restore_permissions.py`) now expect `0o644 & ~umask` for first publication, replacement through both openers, and sync and async blob restore, under umasks 000, 022, 002 and 077. Both fail without the patch.
+- Roll-out: rides the next acropolis pin bump. Files saved while 145d7d4e ran (the atlas-nicholas canary from 2026-12-20 18:24 CET) keep `0o600` until rewritten; fix those by hand.
+- Delete-when: the gateways write thread storage as the sandbox's UID, or upstream makes the mode configurable.
+- Upstream status: none sent (a deployment choice upstream documented).
 
 ---
 

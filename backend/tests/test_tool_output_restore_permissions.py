@@ -70,7 +70,8 @@ for scenario in ("missing", "mismatched"):
 print(json.dumps({"modes": modes}))
 """
     completed = subprocess.run([sys.executable, "-c", script, str(tmp_path), str(mask), hook], capture_output=True, text=True, timeout=30, check=True)
-    assert json.loads(completed.stdout)["modes"] == [0o600] * 3
+    # [argus patch #182] 0o644 under the umask: the mounted sandbox reads as another UID.
+    assert json.loads(completed.stdout)["modes"] == [0o644 & ~mask] * 3
 
 
 def test_restore_creation_collision_preserves_other_writers_temp(tmp_path, monkeypatch):

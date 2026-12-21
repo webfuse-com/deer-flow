@@ -16,6 +16,11 @@ and write permission, even with a permissive umask. The process umask can
 restrict this further. Both the directory descriptor and path fallback use
 the same opener. Windows access is governed by the filesystem ACL.
 
+[argus patch #182] The fork creates them with mode `0o644` instead: the owner
+reads and writes, everyone else only reads, and the umask can narrow that. A
+mounted AIO sandbox reads saved outputs as its own user (uid 1000), not as the
+gateway's, and agents parse them in the sandbox shell.
+
 Initial publication uses `newline=""` so the file holds exactly the bytes of
 the stamped blob ref on every platform. Windows text mode would write CRLF,
 and restore discards a file whose size or digest does not match. Blob recovery
