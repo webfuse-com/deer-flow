@@ -313,7 +313,13 @@ class _StorageDir:
 
     def open_private(self, name: str, flags: int) -> int:
         """Restrict the staging file from creation, before any tool output is written."""
-        return os.open(name, flags, 0o600, **self.at())
+        # [argus patch #182] 0o644, not upstream #9401's 0o600: a mounted AIO
+        # sandbox reads saved outputs as its own user (uid 1000) while the
+        # gateway owns them, and agents parse them in the sandbox shell
+        # (python3, cat, grep). Still never group- or world-writable; the
+        # umask can only narrow it. Delete-when: the gateways write thread
+        # storage as the sandbox's UID (upstream's documented alternative).
+        return os.open(name, flags, 0o644, **self.at())
 
     def open_read(self, name: str) -> BinaryIO:
         """Open *name* for reading without following a final link or waiting on a pipe.
