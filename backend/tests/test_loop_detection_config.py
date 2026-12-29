@@ -17,6 +17,11 @@ class TestLoopDetectionConfig:
         assert config.tool_freq_warn == 30
         assert config.tool_freq_hard_limit == 50
 
+    def test_stagnation_stops_are_opt_in(self):
+        """[argus patch #68] Upstream turns this layer on by default; a fork stack asks for it."""
+        assert LoopDetectionConfig().stagnation_detection_enabled is False
+        assert LoopDetectionConfig(stagnation_detection_enabled=True).stagnation_detection_enabled is True
+
     def test_accepts_custom_values(self):
         config = LoopDetectionConfig(
             enabled=False,

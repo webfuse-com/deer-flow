@@ -392,6 +392,7 @@ function MessageListContent({
   onSubmitHumanInput,
   activeHumanInputRequestId,
   approvalRequests = [],
+  approvalExecutionId,
   approvalMetadataLoading = false,
   approvalMetadataError = false,
   onReloadApprovalMetadata,
@@ -438,6 +439,7 @@ function MessageListContent({
     response: HumanInputResponse,
   ) => HumanInputSubmitResult | Promise<HumanInputSubmitResult>;
   approvalRequests?: readonly HitlApprovalRequest[];
+  approvalExecutionId?: string;
   approvalMetadataLoading?: boolean;
   approvalMetadataError?: boolean;
   onReloadApprovalMetadata?: () => unknown;
@@ -1836,10 +1838,15 @@ function MessageListContent({
                   } else if (message.id) {
                     subagentDebugMessageIds.push(message.id);
                   }
-                  const runId = getMessageRunId(message);
                   for (const [
                     taskId,
-                    { task: fallbackTask, resultMessage, awaitingHistory },
+                    {
+                      task: fallbackTask,
+                      resultMessage,
+                      awaitingHistory,
+                      dispatchMessageId,
+                      executionRunId,
+                    },
                   ] of tasks ?? []) {
                     if (awaitingHistory) {
                       results.push(
@@ -1867,8 +1874,19 @@ function MessageListContent({
                         <SubtaskCard
                           taskId={taskId}
                           threadId={threadId}
-                          runId={renderedSubtasks.backfillRunId(runId, taskId)}
-                          allowLive={renderedSubtasks.canUseLive(taskId)}
+                          runId={executionRunId}
+                          dispatchMessageId={dispatchMessageId}
+                          allowLegacyLive={
+                            !isHistoryLoading &&
+                            renderedSubtasks.canUseLegacyLive(taskId)
+                          }
+                          allowLegacySteps={
+                            !isHistoryLoading &&
+                            renderedSubtasks.canUseLegacyHistory(
+                              executionRunId,
+                              taskId,
+                            )
+                          }
                           isLoading={groupIsLoading}
                           fallbackTask={fallbackTask}
                           resultMessage={resultMessage}
@@ -1942,7 +1960,11 @@ function MessageListContent({
           {approvalRequests.map((request) => (
             <ToolApprovalCard
               disabled={thread.isLoading && request.transport !== "live"}
-              key={request.request_id}
+              key={
+                approvalExecutionId && request.transport !== "live"
+                  ? JSON.stringify([approvalExecutionId, request.request_id])
+                  : request.request_id
+              }
               request={request}
               onSubmit={onSubmitApproval}
             />

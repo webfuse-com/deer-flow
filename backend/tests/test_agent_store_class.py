@@ -33,7 +33,7 @@ class RepoStore(FileAgentStore):
     def source_info(self, name, *, user_id=None):
         return {"kind": "github", "url": f"https://github.com/acme/agents/tree/main/agents/{name}"}
 
-    def update(self, name, config, soul, *, user_id=None):
+    def update(self, name, config, soul, *, user_id=None, must_exist=False):
         if RepoStore.refuse:
             raise RepoStore.refuse
         RepoStore.writes.append((name, config, soul))

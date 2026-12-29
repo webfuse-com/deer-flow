@@ -58,6 +58,7 @@ import {
   resumeCoordinationTask,
   useCoordinationTaskByThread,
   useThreadCoordinationTasks,
+  workerApprovalState,
   workerPauseKey,
   workerReplyState,
 } from "@/core/coordination";
@@ -275,8 +276,8 @@ export default function ChatPage() {
     isStreamActive,
     hasMoreHistory,
     loadMoreHistory,
-    approvalRequests,
-    hasPendingApproval,
+    approvalRequests: streamApprovals,
+    hasPendingApproval: streamHasPendingApproval,
     submitHitlApproval,
     waitingForInputRunIds,
   } = useThreadStream({
@@ -317,6 +318,7 @@ export default function ChatPage() {
     restInterrupts: threadMetadata.data?.interrupts,
     restInterruptsLoading: threadMetadata.isLoading,
     restInterruptsError: threadMetadata.isError,
+    restInterruptsUpdatedAt: threadMetadata.dataUpdatedAt,
   });
 
   useMarkOpenSidebarResult(
@@ -336,6 +338,12 @@ export default function ChatPage() {
   const hasThreadMessages = thread.messages.length > 0;
   const workerExecution = workerTask?.execution;
   const pendingWorkerInput = workerExecution?.pending_input;
+  const { approvalRequests, approvalExecutionId } = workerApprovalState(
+    workerExecution,
+    streamApprovals,
+  );
+  const hasPendingApproval =
+    streamHasPendingApproval || approvalRequests.length > 0;
   const workerDrafts = useWorkerDrafts();
   const canReply = canCreateRuns && !hasPendingApproval;
   const viewingSearchResult = !!searchParams.get("message");
@@ -473,7 +481,11 @@ export default function ChatPage() {
       const choice = isManagedWorkerThread
         ? null
         : await prepareModelControl(message.text);
-      const modelInput = modelTaskInput(message.text, choice);
+      const modelInput = modelTaskInput(
+        message.text,
+        choice,
+        options?.additionalKwargs,
+      );
       if (submissionEpochRef.current !== submissionEpoch)
         throw new Error("thread-submission-stale");
       const runModelContext: Record<string, unknown> = {};
@@ -874,6 +886,7 @@ export default function ChatPage() {
                   isHistoryLoading={isHistoryLoading}
                   tokenUsageInlineMode={tokenUsageInlineMode}
                   approvalRequests={approvalRequests}
+                  approvalExecutionId={approvalExecutionId}
                   approvalMetadataLoading={
                     hasPendingApproval && approvalRequests.length === 0
                   }
