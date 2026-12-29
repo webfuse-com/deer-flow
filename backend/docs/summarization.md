@@ -33,7 +33,12 @@ its head and tail around a `[request shortened]` marker. With
 `trim_tokens_to_summarize: null` it is passed whole.
 
 State system messages and tagged dynamic-context reminders also remain outside
-compression. Summary source conversion uses message copies to include native
+compression. If you quote a passage in chat or attach context in a side chat,
+the reference stays with your current question even when the retention cutoff
+falls between them. Earlier tool exchanges can still be summarized. Once you ask
+a new question, the previous reference can be summarized with its turn.
+
+Summary source conversion uses message copies to include native
 document `text`/`content` plaintext, title and context in their original block
 order, before redaction and chunking. Nonempty string titles and context are
 retained even when the source is opaque, absent or malformed; unsupported source
@@ -281,6 +286,8 @@ to repeat. Each chunk step merges the next slice of history into the ledger
 carried from the previous step. Items missing at a `[summary shortened]` marker
 were dropped for space and must not be read as undone work.
 
+A custom `summary_prompt` replaces this prompt, including these instructions.
+
 ## How It Works
 
 ### Summarization Flow
@@ -303,11 +310,14 @@ were dropped for space and must not be read as undone work.
 - Uses approximate token counting based on character count
 - For Anthropic models: ~3.3 characters per token
 - For other models: Uses LangChain's default estimation
-- For `VllmChatModel` using Chat Completions: History and token-based retention
-  estimates include the assistant reasoning replayed to vLLM. A non-null `reasoning` field takes
-  precedence over `reasoning_content`, including when it is empty. This applies
-  to both automatic and manual compaction. The estimate is approximate and
-  leaves the summary prompt and its trimming budget unchanged.
+- For Chat Completions, automatic and manual compaction include replayed
+  reasoning in the history and token-based retention estimates. The DeepSeek,
+  MiMo, MiniMax and StepFun patched adapters replay only `reasoning_content`.
+  With `VllmChatModel`, a non-null `reasoning` takes precedence over
+  `reasoning_content`, even when empty. A LangChain v1 reasoning block is
+  excluded from the estimate because Chat Completions drops it before replay.
+  If bound model options select the Responses API, no Chat Completions replay
+  cost is added. The summary prompt and its trimming budget stay unchanged.
 - Can be customized with a custom `token_counter` function
 
 ### Message Preservation

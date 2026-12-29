@@ -15,8 +15,7 @@ export interface SubtaskResultUpdate {
   /**
    * Why a guardrail cap ended the run early (``token_capped`` / ``turn_capped``
    * / ``loop_capped`` / ``model_length_capped`` /
-   * ``model_stream_interrupted`` / ``time_capped``), when the
-   * backend stamps ``subagent_stop_reason``. A
+   * ``model_stream_interrupted`` / ``time_capped``), when the backend stamps ``subagent_stop_reason``. A
    * capped run keeps a normal pill status — ``completed`` when it produced a
    * final answer, ``failed`` when it did not — so this field is the only
    * signal that distinguishes "finished" from "capped" (#3875 Phase 2).

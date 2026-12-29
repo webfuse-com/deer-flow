@@ -110,6 +110,40 @@ class LoopDetectionConfig(BaseModel):
         le=10.0,
         description="[argus sync] DEPRECATED, ignored (patch #100 retired).",
     )
+    stagnation_detection_enabled: bool = Field(
+        default=False,
+        description=(
+            "Whether to enable period-k ping-pong cycle and argument-jitter stagnation detection. "
+            "[argus patch #68] Off by default here (upstream: on): it adds hard stops, so a stack opts in. "
+            "Tools in no_hard_stop_tools are warned, never stopped, by this layer too."
+        ),
+    )
+    pingpong_warn_cycles: int = Field(
+        default=2,
+        ge=2,
+        description="Number of consecutive identical period-k (k=2,3) stagnant cycles before warning",
+    )
+    pingpong_hard_cycles: int = Field(
+        default=3,
+        ge=2,
+        description="Number of consecutive identical period-k (k=2,3) stagnant cycles before hard-stopping",
+    )
+    jitter_warn_threshold: int = Field(
+        default=3,
+        ge=2,
+        description="Number of near-duplicate stagnant tool calls before injecting a structured recovery warning",
+    )
+    jitter_hard_limit: int = Field(
+        default=5,
+        ge=2,
+        description="Number of near-duplicate stagnant tool calls before forcing a stop",
+    )
+    jitter_similarity_threshold: float = Field(
+        default=0.55,
+        gt=0.0,
+        le=1.0,
+        description="Minimum normalized token Jaccard similarity to classify two calls as argument jitter",
+    )
 
     @field_validator(
         "warn_threshold",
@@ -118,6 +152,10 @@ class LoopDetectionConfig(BaseModel):
         "max_tracked_threads",
         "tool_freq_warn",
         "tool_freq_hard_limit",
+        "pingpong_warn_cycles",
+        "pingpong_hard_cycles",
+        "jitter_warn_threshold",
+        "jitter_hard_limit",
         mode="before",
     )
     @classmethod
@@ -131,4 +169,8 @@ class LoopDetectionConfig(BaseModel):
             raise ValueError("hard_limit must be greater than or equal to warn_threshold")
         if self.tool_freq_hard_limit < self.tool_freq_warn:
             raise ValueError("tool_freq_hard_limit must be greater than or equal to tool_freq_warn")
+        if self.pingpong_hard_cycles < self.pingpong_warn_cycles:
+            raise ValueError("pingpong_hard_cycles must be greater than or equal to pingpong_warn_cycles")
+        if self.jitter_hard_limit < self.jitter_warn_threshold:
+            raise ValueError("jitter_hard_limit must be greater than or equal to jitter_warn_threshold")
         return self

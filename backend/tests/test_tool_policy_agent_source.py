@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from deerflow.config.agents_config import AgentConfig
+from deerflow.config.agents_config import AgentConfig, AgentDefinition
 from deerflow.config.tool_policy_config import ToolPolicyConfig
 from deerflow.skills.types import Skill
 from deerflow.tools.agent_tool_policy import filter_tools_by_agent_allowed_tools
@@ -172,7 +172,7 @@ def _assemble_tool_names(monkeypatch, *, source: str | None, agent_allowed: list
 
     agent_config = AgentConfig(name="scoped", allowed_tools=agent_allowed)
     monkeypatch.setattr(lead_agent_module, "get_app_config", lambda: app_config)
-    monkeypatch.setattr(lead_agent_module, "load_agent_config", lambda *args, **kwargs: agent_config)
+    monkeypatch.setattr(lead_agent_module, "load_agent_definition", lambda *args, **kwargs: AgentDefinition(agent_config))
     monkeypatch.setattr(tools_module, "get_available_tools", lambda **kwargs: [_named(tool.name) for tool in TOOLS])
     monkeypatch.setattr(lead_agent_module, "build_middlewares", create_autospec(lead_agent_module.build_middlewares, return_value=[]))
     monkeypatch.setattr(lead_agent_module, "apply_prompt_template", lambda **kwargs: "prompt")

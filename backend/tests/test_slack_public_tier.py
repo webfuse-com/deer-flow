@@ -30,7 +30,7 @@ import app.gateway.internal_auth as internal_auth
 from app.channels.message_bus import InboundMessage, MessageBus
 from app.channels.slack import SlackChannel
 from deerflow.agents import tier_policy
-from deerflow.config.agents_config import AgentConfig
+from deerflow.config.agents_config import AgentConfig, AgentDefinition
 from deerflow.config.extensions_config import ExtensionsConfig, McpServerConfig
 from deerflow.tools.mcp_metadata import tag_mcp_tool
 
@@ -703,7 +703,7 @@ def _assemble(monkeypatch, context, tools, *, agent=CITIZEN_AGENT, middlewares=N
     monkeypatch.setattr(lead_agent_module, "build_middlewares", build_middlewares)
     monkeypatch.setattr(lead_agent_module, "apply_prompt_template", apply_prompt_template)
     monkeypatch.setattr(lead_agent_module, "create_agent", lambda **kwargs: kwargs)
-    monkeypatch.setattr(lead_agent_module, "load_agent_config", lambda name, *, user_id=None: agent.model_copy(update={"name": name}))
+    monkeypatch.setattr(lead_agent_module, "load_agent_definition", lambda name, *, user_id=None: AgentDefinition(agent.model_copy(update={"name": name})))
     monkeypatch.setattr(lead_agent_module, "_load_enabled_available_skills", lambda available_skills, *, app_config, user_id=None, skill_storage=None: [])
     monkeypatch.setattr(lead_agent_module, "should_use_memory_tools", lambda memory: True)
     monkeypatch.setattr(lead_agent_module, "_append_memory_tools_without_name_conflicts", append_memory)

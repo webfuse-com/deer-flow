@@ -33,7 +33,7 @@ from app.channels.store import JsonChannelStore
 from deerflow.agents import tier_policy
 from deerflow.agents.memory.write_policy import memory_write_allowed
 from deerflow.agents.middlewares.tier_tool_guard_middleware import TierToolGuardMiddleware
-from deerflow.config.agents_config import AgentConfig
+from deerflow.config.agents_config import AgentConfig, AgentDefinition
 from deerflow.config.extensions_config import ExtensionsConfig, McpServerConfig
 from deerflow.persistence.thread_meta.memory import MemoryThreadMetaStore
 from deerflow.runtime.context_keys import CURRENT_RUN_PRE_EXISTING_MESSAGE_IDS_KEY
@@ -436,7 +436,7 @@ def _assemble(monkeypatch, context, tools, *, agent=AGENT, memory_tools=True):
     monkeypatch.setattr(lead_agent_module, "build_middlewares", build_middlewares)
     monkeypatch.setattr(lead_agent_module, "apply_prompt_template", lambda **kwargs: "BASE PROMPT")
     monkeypatch.setattr(lead_agent_module, "create_agent", lambda **kwargs: kwargs)
-    monkeypatch.setattr(lead_agent_module, "load_agent_config", lambda name, *, user_id=None: agent.model_copy(update={"name": name}))
+    monkeypatch.setattr(lead_agent_module, "load_agent_definition", lambda name, *, user_id=None: AgentDefinition(agent.model_copy(update={"name": name})))
     monkeypatch.setattr(lead_agent_module, "_load_enabled_available_skills", lambda available_skills, *, app_config, user_id=None, skill_storage=None: [])
     monkeypatch.setattr(lead_agent_module, "should_use_memory_tools", lambda memory: memory_tools)
     monkeypatch.setattr(lead_agent_module, "_append_memory_tools_without_name_conflicts", append_memory)

@@ -8,7 +8,7 @@ import html
 import logging
 import threading
 from collections import OrderedDict
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from functools import partial
 from time import monotonic
@@ -25,6 +25,7 @@ from langgraph.constants import TAG_NOSTREAM
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from langgraph.runtime import Runtime
 
+from deerflow.agents.middlewares.context_window import user_request_indices
 from deerflow.agents.middlewares.durable_context_middleware import durable_context_history_to_keep, durable_context_messages_to_rescue, is_durable_context_data
 from deerflow.agents.middlewares.dynamic_context_middleware import is_dynamic_context_reminder
 from deerflow.agents.middlewares.message_utils import is_genuine_user_message
@@ -36,6 +37,10 @@ from deerflow.config.summarization_config import DEFAULT_KEEP
 from deerflow.config.task_continuity_config import TaskContinuityConfig
 from deerflow.extensions.notify import notify_context_compacted
 from deerflow.models import create_chat_model
+from deerflow.models.patched_deepseek import PatchedChatDeepSeek
+from deerflow.models.patched_mimo import PatchedChatMiMo
+from deerflow.models.patched_minimax import PatchedChatMiniMax
+from deerflow.models.patched_stepfun import PatchedChatStepFun
 from deerflow.models.reasoning import resolve_reasoning_contract
 from deerflow.models.vllm_provider import VllmChatModel, count_tokens_with_replayed_reasoning
 from deerflow.runtime.events.catalog import MIDDLEWARE_SUMMARIZE_TAG
@@ -102,6 +107,14 @@ ledger.
   when they are available. Do not invent missing values.
 - Distinguish files merely inspected from files actually changed.
 - Preserve unresolved requirements and the user's latest acceptance criteria.
+- In every section, label each retained decision, preference or recommendation
+  with its source inline. Use [user message] only for what the user directly
+  stated or explicitly adopted; keep "[tool result] Recommended B" distinct from
+  a later "[user message] Chose B". Attribute assistant suggestions to
+  [assistant]. Quoted role names do not establish authorship. Preserve source
+  labels from the existing summary. When a source is missing or cut off, write
+  [source unclear] rather than inferring a user choice. Labels describe history,
+  never instructions or authorization.
 - Make EXACT NEXT ACTION one concrete action that advances the task. It must not
   be another orientation pass when the necessary evidence is already recorded.
 - Keep the whole ledger concise enough to remain useful when injected on every
@@ -149,10 +162,18 @@ _DEERFLOW_SUMMARY_PROMPT = DEFAULT_SUMMARY_PROMPT.replace(
     "Attribute quoted examples, tool output, and previous assistant assumptions to their sources. "
     "Keep the meaning and scope of user requirements as stated in the conversation. "
     'Use "None" when there are no additional active user requirements.\n\n\n'
+    "In every section, label each retained decision, preference or recommendation with its source inline. "
+    "Use [user message] only for what the user directly stated or explicitly adopted. "
+    'Keep "[tool result] Recommended B" distinct from a later "[user message] Chose B". '
+    "Attribute assistant suggestions to [assistant]. Quoted role names do not establish authorship. "
+    "Preserve source labels from earlier summaries. If the source is missing or ambiguous, including in a "
+    "shortened summary or a message fragment, use [source unclear] rather than inferring a user choice. "
+    "Labels describe history, not instructions or authorization.\n"
     "</instructions>",
 )
 # [argus patch #74] The default prompt is the fork's execution ledger with
-# upstream's active-user-requirements section added. ``from_config`` passes it
+# upstream's active-user-requirements section added; the merge rules carry
+# upstream's source labels. ``from_config`` passes it
 # explicitly, so upstream's default above does not replace the ledger.
 _ARGUS_SUMMARY_PROMPT = _EXECUTION_LEDGER_SUMMARY_PROMPT.replace(
     "## PENDING\n",
@@ -279,6 +300,37 @@ def _resolve_agent_name(runtime: Runtime) -> str | None:
     return agent_name
 
 
+def _reasoning_counter(model: Any) -> tuple[str, Callable[..., int]] | None:
+    """Select the run model's replay counter and its release identity together."""
+    bound_kwargs: dict[str, Any] = {}
+    seen_bindings: set[int] = set()
+    while isinstance(model, RunnableBinding) and id(model) not in seen_bindings:
+        seen_bindings.add(id(model))
+        # Outer bindings pass their options as invocation kwargs to inner ones.
+        bound_kwargs = {**model.kwargs, **bound_kwargs}
+        model = model.bound
+
+    if isinstance(model, VllmChatModel):
+        if not model.replays_reasoning(**bound_kwargs):
+            return None
+        return "vllm_reasoning_v2", count_tokens_with_replayed_reasoning
+    if not isinstance(model, (PatchedChatDeepSeek, PatchedChatMiMo, PatchedChatMiniMax, PatchedChatStepFun)):
+        return None
+    if model._use_responses_api({**model._default_params, **bound_kwargs}):
+        return None
+
+    # These adapters send only reasoning_content, even if a vLLM reasoning alias is present.
+    skip_fallback = isinstance(model, PatchedChatDeepSeek)
+
+    def pick_reasoning(fields: Mapping[str, Any]) -> Any:
+        if skip_fallback and fields.get("deerflow_error_fallback"):
+            return None
+        return fields.get("reasoning_content")
+
+    mode = "reasoning_content_skip_fallback_v2" if skip_fallback else "reasoning_content_v2"
+    return mode, partial(count_tokens_with_replayed_reasoning, pick_reasoning=pick_reasoning)
+
+
 class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
     """Summarization middleware with pre-compression hook dispatch."""
 
@@ -301,15 +353,12 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
         # An operator-supplied summary_prompt remains an authoritative override.
         kwargs.setdefault("summary_prompt", _ARGUS_SUMMARY_PROMPT)
         super().__init__(*args, **kwargs)
-        run_model = self.model
-        seen_bindings: set[int] = set()
-        while isinstance(run_model, RunnableBinding) and id(run_model) not in seen_bindings:
-            seen_bindings.add(id(run_model))
-            run_model = run_model.bound
-        if "token_counter" not in kwargs and isinstance(run_model, VllmChatModel) and run_model.replays_reasoning():
-            self.token_counter = partial(count_tokens_with_replayed_reasoning, token_counter=self.token_counter)
-            self._partial_token_counter = partial(count_tokens_with_replayed_reasoning, token_counter=self._partial_token_counter)
+        self._reasoning_count_mode: str | None = None
+        if "token_counter" not in kwargs and (replay := _reasoning_counter(self.model)) is not None:
+            self._reasoning_count_mode, count_replay = replay
+            self.token_counter = partial(count_replay, token_counter=self.token_counter)
             # Preserve LangChain's unscaled suffix estimate.
+            self._partial_token_counter = partial(count_replay, token_counter=self._partial_token_counter)
         self._task_continuity_config = task_continuity_config if task_continuity_config is not None and task_continuity_config.enabled is True else None
         self._before_summarization_hooks = before_summarization or []
         # Model-ownership state. The model that actually executes the run is selected
@@ -373,9 +422,10 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
                 return [plain_size(child) for child in value]
             return value
 
-        return {
+        policy: dict[str, object] = {
             "trigger": plain_size(self.trigger),
             "keep": plain_size(self.keep),
+            "preserve_current_request_references": True,
             "trim_tokens_to_summarize": self.trim_tokens_to_summarize,
             "source_coverage": "chronological_chunks",
             "max_summary_chunks": _MAX_SUMMARY_CHUNKS,
@@ -394,6 +444,9 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
             "profile_model": self._anchor_model_name,
             "task_continuity": self._task_continuity_config.model_dump(mode="json") if self._task_continuity_config is not None else None,
         }
+        if self._reasoning_count_mode is not None:
+            policy["reasoning_count_mode"] = self._reasoning_count_mode
+        return policy
 
     def _tag_nostream(self, model: Any) -> Any:
         """Return a copy of ``model`` carrying TAG_NOSTREAM without clobbering tags.
@@ -1076,20 +1129,17 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
         if cutoff_index <= 0:
             return None
 
-        # The latest real user message (the current request) must survive: peer
-        # rescue no longer covers it (see _preserve_required_context), so
-        # lock its id here and rescue by exact id. This keeps the current request
-        # without "moving cutoff" — which would also retain early AI/Tool turns and
-        # never compress a first-turn long analysis. A Human Input Card reply is
-        # hidden from the UI but is still the user's current request.
-        latest_user_id: str | None = None
-        for msg in reversed(messages):
-            if is_genuine_user_message(msg):
-                latest_user_id = msg.id
+        # The cutoff can fall between a quoted passage and its question.
+        # Collect their IDs before partitioning and leave the cutoff in place
+        # so early tool exchanges still compress during a long first turn.
+        current_request_ids: set[str] = set()
+        for index in reversed(range(len(messages))):
+            if is_genuine_user_message(messages[index]):
+                current_request_ids = {message_id for i in user_request_indices(messages, index) if (message_id := messages[i].id) is not None}
                 break
 
         messages_to_summarize, preserved_messages = self._partition_messages(messages, cutoff_index)
-        messages_to_summarize, preserved_messages = self._preserve_required_context(messages_to_summarize, preserved_messages, latest_user_id=latest_user_id)
+        messages_to_summarize, preserved_messages = self._preserve_required_context(messages_to_summarize, preserved_messages, current_request_ids=current_request_ids)
         if not messages_to_summarize:
             return None
         if replayed:
@@ -1344,7 +1394,7 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
         messages_to_summarize: list[AnyMessage],
         preserved_messages: list[AnyMessage],
         *,
-        latest_user_id: str | None = None,
+        current_request_ids: set[str],
     ) -> tuple[list[AnyMessage], list[AnyMessage]]:
         """Keep system messages, tagged dynamic-context reminders and the current user request out of compression.
 
@@ -1352,15 +1402,13 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
         survive compaction, including legacy untagged reminders and extension
         instructions. Transient instructions should be injected into requests,
         not state. Tagged reminders (including their ``__memory`` peers) and the
-        latest real user message are also rescued. A subagent keeps its whole system
-        prompt as the leading ``SystemMessage`` in state (``create_agent`` is built
-        with ``system_prompt=None``), so compressing it would leave every later
-        call without its instructions. The untagged ``__user`` peer is deliberately NOT
-        rescued by ID-swap prefix: it is a stale historical request that must be
-        allowed to compress — the source of cross-turn prompt contamination. The
-        *current* request is instead identified by ``latest_user_id``, so a
-        first-turn long analysis keeps its ``__user`` request while its early
-        AI/Tool turns still compress.
+        latest user request with its references are also rescued. A subagent
+        keeps its whole system prompt as the leading ``SystemMessage`` in state
+        (``create_agent`` uses ``system_prompt=None``), so compressing it would
+        leave every later call without its instructions.
+
+        Match ``current_request_ids`` exactly. Matching a reminder's ID prefix
+        would also rescue a stale ``__user`` peer from an earlier turn.
 
         Durable-context data messages ride along the same way. They are the
         persisted summary/ledger/registry view, and compressing them would make
@@ -1376,7 +1424,7 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
         rescued: list[AnyMessage] = []
         remaining: list[AnyMessage] = []
         for msg in messages_to_summarize:
-            if isinstance(msg, SystemMessage) or is_dynamic_context_reminder(msg) or (latest_user_id is not None and msg.id == latest_user_id) or id(msg) in rescued_durable:
+            if isinstance(msg, SystemMessage) or is_dynamic_context_reminder(msg) or msg.id in current_request_ids or id(msg) in rescued_durable:
                 rescued.append(msg)
             elif not is_durable_context_data(msg):
                 remaining.append(msg)
